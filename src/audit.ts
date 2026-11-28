@@ -1,0 +1,316 @@
+export interface AuditFacts {
+  url: string;
+  finalUrl: string;
+  status: number | null;
+  https: boolean;
+  title: string;
+  description: string;
+  viewport: boolean;
+  h1: string;
+  forms: number;
+  phones: string[];
+  telegram: boolean;
+  whatsapp: boolean;
+  cms: string | null;
+  bytes: number;
+  loadMs: number;
+  psiScore: number | null;
+  lcpMs: number | null;
+  error: string | null;
+}
+
+export interface AuditProblem {
+  code: string;
+  title: string;
+  evidence: string;
+  severity: 1 | 2 | 3;
+}
+
+export interface AuditResult {
+  facts: AuditFacts;
+  problems: AuditProblem[];
+  score: number;
+}
+
+const USER_AGENT =
+  "Mozilla/5.0 (compatible; NexusOpsAudit/0.1; +https://nexus-site-4m1.pages.dev)";
+
+function decodeHtml(value: string): string {
+  return value
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function firstMatch(html: string, patterns: RegExp[]): string {
+  for (const pattern of patterns) {
+    const match = html.match(pattern);
+    if (match?.[1]) return decodeHtml(match[1]);
+  }
+  return "";
+}
+
+function detectCms(html: string, generator: string): string | null {
+  const source = generator + " " + html.slice(0, 200_000);
+  const patterns: Array<[string, RegExp]> = [
+    ["WordPress", /wp-content|wp-includes/i],
+    ["1C-Bitrix", /bitrix/i],
+    ["Tilda", /tilda\.ws|tildacdn/i],
+    ["Wix", /wix\.com|wixstatic/i],
+    ["Shopify", /cdn\.shopify|shopify\.com/i],
+    ["Joomla", /joomla/i],
+    ["MODX", /modx/i],
+    ["Drupal", /drupal/i],
+    ["Webflow", /webflow/i],
+  ];
+  for (const [name, pattern] of patterns) {
+    if (pattern.test(source)) return name;
+  }
+  return generator || null;
+}
+
+async function fetchPageSpeed(
+  url: string,
+  apiKey?: string,
+): Promise<{ score: number | null; lcpMs: number | null }> {
+  try {
+    const endpoint = new URL("https://www.googleapis.com/pagespeedonline/v5/runPagespeed");
+    endpoint.searchParams.set("url", url);
+    endpoint.searchParams.set("strategy", "mobile");
+    endpoint.searchParams.set("category", "performance");
+    if (apiKey) endpoint.searchParams.set("key", apiKey);
+
+    const response = await fetch(endpoint.toString(), {
+      signal: AbortSignal.timeout(25_000),
+      headers: { "user-agent": USER_AGENT },
+    });
+    if (!response.ok) return { score: null, lcpMs: null };
+
+    const data = (await response.json()) as {
+      lighthouseResult?: {
+        categories?: { performance?: { score?: number } };
+        audits?: Record<string, { numericValue?: number }>;
+      };
+    };
+    const rawScore = data.lighthouseResult?.categories?.performance?.score;
+    const rawLcp = data.lighthouseResult?.audits?.["largest-contentful-paint"]?.numericValue;
+    return {
+      score: typeof rawScore === "number" ? Math.round(rawScore * 100) : null,
+      lcpMs: typeof rawLcp === "number" ? Math.round(rawLcp) : null,
+    };
+  } catch {
+    return { score: null, lcpMs: null };
+  }
+}
+
+function emptyFacts(url: string, error: string): AuditFacts {
+  return {
+    url,
+    finalUrl: url,
+    status: null,
+    https: url.startsWith("https://"),
+    title: "",
+    description: "",
+    viewport: false,
+    h1: "",
+    forms: 0,
+    phones: [],
+    telegram: false,
+    whatsapp: false,
+    cms: null,
+    bytes: 0,
+    loadMs: 0,
+    psiScore: null,
+    lcpMs: null,
+    error,
+  };
+}
+
+export async function auditSite(url: string, pagespeedKey?: string): Promise<AuditResult> {
+  const started = Date.now();
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      redirect: "follow",
+      headers: {
+        "user-agent": USER_AGENT,
+        accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      },
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "fetch failed";
+    const facts = emptyFacts(url, message);
+    return {
+      facts,
+      problems: [
+        {
+          code: "site_unreachable",
+          title: "Сайт недоступен",
+          evidence: `Запрос к ${url} завершился ошибкой: ${message}`,
+          severity: 3,
+        },
+      ],
+      score: 90,
+    };
+  }
+
+  const html = await response.text();
+  const bytes = new TextEncoder().encode(html).length;
+  const loadMs = Date.now() - started;
+  const generator = firstMatch(html, [
+    /<meta[^>]+name=["']generator["'][^>]*content=["']([^"']*)["']/i,
+    /<meta[^>]+content=["']([^"']*)["'][^>]*name=["']generator["']/i,
+  ]);
+  const phones = Array.from(html.matchAll(/href=["']tel:([^"']+)["']/gi))
+    .map((match) => decodeHtml(match[1]))
+    .filter(Boolean)
+    .slice(0, 3);
+
+  const facts: AuditFacts = {
+    url,
+    finalUrl: response.url || url,
+    status: response.status,
+    https: (response.url || url).startsWith("https://"),
+    title: firstMatch(html, [/<title[^>]*>([\s\S]*?)<\/title>/i]),
+    description: firstMatch(html, [
+      /<meta[^>]+name=["']description["'][^>]*content=["']([^"']*)["']/i,
+      /<meta[^>]+content=["']([^"']*)["'][^>]*name=["']description["']/i,
+    ]),
+    viewport: /<meta[^>]+name=["']viewport["']/i.test(html),
+    h1: firstMatch(html, [/<h1[^>]*>([\s\S]*?)<\/h1>/i]),
+    forms: (html.match(/<form\b/gi) || []).length,
+    phones,
+    telegram: /t\.me\//i.test(html),
+    whatsapp: /wa\.me\/|api\.whatsapp\.com/i.test(html),
+    cms: detectCms(html, generator),
+    bytes,
+    loadMs,
+    psiScore: null,
+    lcpMs: null,
+    error: null,
+  };
+
+  const psi = await fetchPageSpeed(facts.finalUrl, pagespeedKey);
+  facts.psiScore = psi.score;
+  facts.lcpMs = psi.lcpMs;
+
+  const problems: AuditProblem[] = [];
+  if (!facts.https) {
+    problems.push({
+      code: "no_https",
+      title: "Нет HTTPS",
+      evidence: "Сайт открывается по HTTP — браузеры помечают его как небезопасный.",
+      severity: 3,
+    });
+  }
+  if (facts.status !== null && facts.status >= 400) {
+    problems.push({
+      code: "http_error",
+      title: `Сайт отвечает кодом ${facts.status}`,
+      evidence: `Главная страница возвращает HTTP ${facts.status}.`,
+      severity: 3,
+    });
+  }
+  if (!facts.viewport) {
+    problems.push({
+      code: "no_viewport",
+      title: "Нет мобильной версии",
+      evidence: "В HTML отсутствует meta viewport — на телефоне сайт показывается как уменьшенная копия десктопа.",
+      severity: 3,
+    });
+  }
+  if (!facts.title) {
+    problems.push({
+      code: "no_title",
+      title: "Нет заголовка страницы",
+      evidence: "Тег title пустой — страница плохо выглядит в поиске и во вкладках браузера.",
+      severity: 2,
+    });
+  }
+  if (!facts.description) {
+    problems.push({
+      code: "no_description",
+      title: "Нет описания для поиска",
+      evidence: "Meta description отсутствует — поисковик сам придумывает сниппет.",
+      severity: 1,
+    });
+  }
+  if (facts.psiScore !== null && facts.psiScore < 50) {
+    problems.push({
+      code: "slow_pagespeed",
+      title: "Очень медленная загрузка",
+      evidence: `PageSpeed mobile: ${facts.psiScore}/100.`,
+      severity: 3,
+    });
+  } else if (facts.psiScore !== null && facts.psiScore < 80) {
+    problems.push({
+      code: "slow_pagespeed",
+      title: "Медленная загрузка на телефоне",
+      evidence: `PageSpeed mobile: ${facts.psiScore}/100.`,
+      severity: 2,
+    });
+  }
+  if (facts.lcpMs !== null && facts.lcpMs > 4_000) {
+    problems.push({
+      code: "slow_lcp",
+      title: "Долго появляется основной контент",
+      evidence: `LCP ${(facts.lcpMs / 1000).toFixed(1)} с при норме до 2,5 с.`,
+      severity: 3,
+    });
+  } else if (facts.lcpMs !== null && facts.lcpMs > 2_500) {
+    problems.push({
+      code: "slow_lcp",
+      title: "Основной контент появляется с задержкой",
+      evidence: `LCP ${(facts.lcpMs / 1000).toFixed(1)} с при норме до 2,5 с.`,
+      severity: 2,
+    });
+  }
+  if (facts.forms === 0 && facts.phones.length === 0 && !facts.telegram && !facts.whatsapp) {
+    problems.push({
+      code: "no_contact_path",
+      title: "Нет понятного способа оставить заявку",
+      evidence: "На странице не найдено ни формы, ни телефона, ни ссылки на Telegram/WhatsApp.",
+      severity: 2,
+    });
+  }
+  if (facts.bytes > 1_500_000) {
+    problems.push({
+      code: "heavy_page",
+      title: "Тяжёлая страница",
+      evidence: `HTML весит ${(facts.bytes / 1024 / 1024).toFixed(1)} МБ — это замедляет загрузку.`,
+      severity: 2,
+    });
+  }
+
+  problems.sort((a, b) => b.severity - a.severity);
+  const score = Math.min(100, problems.reduce((sum, problem) => sum + problem.severity * 12, 0));
+
+  return { facts, problems, score };
+}
+
+export async function auditLeadSite(
+  site: string | null,
+  pagespeedKey?: string,
+): Promise<AuditResult> {
+  if (!site) {
+    return {
+      facts: emptyFacts("", "no site"),
+      problems: [
+        {
+          code: "no_site",
+          title: "Нет сайта",
+          evidence: "У компании не найден сайт — заявки идут только через звонки и соцсети.",
+          severity: 3,
+        },
+      ],
+      score: 80,
+    };
+  }
+  return auditSite(site, pagespeedKey);
+}

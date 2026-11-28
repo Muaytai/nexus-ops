@@ -1,0 +1,22 @@
+name = "nexus-ops"
+main = "src/index.ts"
+compatibility_date = "2026-11-28"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "nexus-ops"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+[triggers]
+crons = ["*/15 * * * *", "0 6 * * *"]
+
+[vars]
+NICHE = "auto-service"
+SENDER_NAME = "разработчик NEXUS"
+DIGEST_HOUR_UTC = "6"
+
+# Optional: Cloudflare Workers AI for draft generation.
+# Enable only after the base loop works without it.
+# [ai]
+# binding = "AI"
