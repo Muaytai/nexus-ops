@@ -122,8 +122,8 @@ function usage(): string {
     "NEXUS Ops — движок продаж.",
     "",
     "Добавить лид:",
-    "/add Компания | сайт | источник | имя",
-    "Пример: /add АвтоПлюс | autoplus.by | 2gis | Иван",
+    "/add Компания | сайт | источник | имя | @telegram",
+    "Пример: /add АвтоПлюс | autoplus.by | 2gis | Иван | @autoplus",
     "",
     "Работа с лидом:",
     "/list [статус] — последние лиды",
@@ -144,15 +144,16 @@ function usage(): string {
 async function addLeadCommand(env: Env, chatId: number, args: string): Promise<void> {
   const parts = args.split("|").map((part) => part.trim());
   if (parts.length < 3 || !parts[0]) {
-    await sendMessage(env, chatId, "Формат: /add Компания | сайт | источник | имя");
+    await sendMessage(env, chatId, "Формат: /add Компания | сайт | источник | имя | @telegram");
     return;
   }
-  const [company, siteRaw, source, owner] = parts;
+  const [company, siteRaw, source, owner, handle] = parts;
   const id = await db.createLead(env, {
     company,
     site: normalizeUrl(siteRaw),
     source,
     owner_name: owner || null,
+    handle: handle || null,
   });
   await db.logEvent(env, id, "lead_created", { source });
   await sendMessage(env, chatId, `Добавлен #${id}: ${company}\nДальше: /audit ${id}`);
@@ -234,6 +235,17 @@ async function draftCommand(env: Env, chatId: number, args: string): Promise<voi
     await sendMessage(env, chatId, "Лид не найден. /list");
     return;
   }
+  if (lead.status === "suppressed" || lead.status === "lost") {
+    await sendMessage(env, chatId, `#${id} в статусе «${lead.status}». Новые сообщения не готовлю.`);
+    return;
+  }
+  if (lead.handle && (await db.isSuppressed(env, lead.channel, lead.handle))) {
+    await db.setLeadStatus(env, id, "suppressed");
+    await db.setNextAction(env, id, null);
+    await db.logEvent(env, id, "draft_blocked_suppressed", { handle: lead.handle });
+    await sendMessage(env, chatId, `#${id} в стоп-листе (${lead.handle}). Новые сообщения не готовлю.`);
+    return;
+  }
   const audit = await db.getLatestAudit(env, id);
   if (!audit) {
     await sendMessage(env, chatId, `Сначала аудит: /audit ${id}`);
@@ -274,7 +286,16 @@ async function draftCommand(env: Env, chatId: number, args: string): Promise<voi
 
 async function approveCommand(env: Env, chatId: number, args: string): Promise<void> {
   const id = Number.parseInt(args, 10);
-  const draft = Number.isFinite(id) ? await db.getLatestDraft(env, id) : null;
+  const lead = Number.isFinite(id) ? await db.getLead(env, id) : null;
+  if (!lead) {
+    await sendMessage(env, chatId, "Лид не найден. /list");
+    return;
+  }
+  if (lead.status === "suppressed" || lead.status === "lost") {
+    await sendMessage(env, chatId, `#${id} в статусе «${lead.status}». Черновик не одобряю.`);
+    return;
+  }
+  const draft = await db.getLatestDraft(env, id);
   if (!draft) {
     await sendMessage(env, chatId, "Нет черновика. /draft id");
     return;
@@ -343,7 +364,10 @@ async function replyCommand(env: Env, chatId: number, args: string): Promise<voi
 
   let nextStep = "";
   if (classification === "stop") {
-    if (lead.handle) await db.suppress(env, lead.channel, lead.handle, "requested");
+    if (lead.handle) {
+      await db.suppress(env, lead.channel, lead.handle, "requested");
+      await db.suppressLeadsByHandle(env, lead.channel, lead.handle);
+    }
     await db.setLeadStatus(env, id, "suppressed");
     await db.setNextAction(env, id, null);
     nextStep = "Лид в стоп-листе. Больше не пишем.";
@@ -375,7 +399,14 @@ async function stopCommand(env: Env, chatId: number, args: string): Promise<void
     return;
   }
   await db.suppress(env, "telegram", handle, "manual");
-  await sendMessage(env, chatId, `В стоп-листе: ${handle}`);
+  const affected = await db.suppressLeadsByHandle(env, "telegram", handle);
+  await sendMessage(
+    env,
+    chatId,
+    affected > 0
+      ? `В стоп-листе: ${handle}\nЛидов обновлено: ${affected}`
+      : `В стоп-листе: ${handle}`,
+  );
 }
 
 async function statsCommand(env: Env, chatId: number): Promise<void> {
@@ -458,6 +489,15 @@ async function handleCallback(
   }
 
   if (action === "approve") {
+    const lead = await db.getLead(env, id);
+    if (!lead) {
+      await answerCallback(env, query.id, "Лид не найден");
+      return;
+    }
+    if (lead.status === "suppressed" || lead.status === "lost") {
+      await answerCallback(env, query.id, "Лид в стоп-листе или потерян");
+      return;
+    }
     const draft = await db.getLatestDraft(env, id);
     if (!draft) {
       await answerCallback(env, query.id, "Черновик не найден");

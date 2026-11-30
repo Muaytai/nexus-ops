@@ -252,11 +252,32 @@ export async function suppress(env: Env, channel: string, handle: string, reason
 
 export async function isSuppressed(env: Env, channel: string, handle: string): Promise<boolean> {
   const row = await env.DB.prepare(
-    "SELECT id FROM suppressions WHERE channel = ? AND handle = ? LIMIT 1",
+    `SELECT id FROM suppressions
+     WHERE channel = ?
+       AND LOWER(REPLACE(handle, '@', '')) = LOWER(REPLACE(?, '@', ''))
+     LIMIT 1`,
   )
     .bind(channel, handle)
     .first<{ id: number }>();
   return Boolean(row);
+}
+
+export async function suppressLeadsByHandle(
+  env: Env,
+  channel: string,
+  handle: string,
+): Promise<number> {
+  const result = await env.DB.prepare(
+    `UPDATE leads
+     SET status = 'suppressed', next_action_at = NULL, updated_at = ?
+     WHERE channel = ?
+       AND handle IS NOT NULL
+       AND LOWER(REPLACE(handle, '@', '')) = LOWER(REPLACE(?, '@', ''))
+       AND status NOT IN ('suppressed', 'lost')`,
+  )
+    .bind(nowIso(), channel, handle)
+    .run();
+  return Number(result.meta.changes ?? 0);
 }
 
 export function nextFollowUpDate(touchCount: number): string | null {
