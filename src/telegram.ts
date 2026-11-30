@@ -72,7 +72,8 @@ async function answerCallback(env: Env, callbackId: string, body: string): Promi
 }
 
 function isOwner(env: Env, chatId: number | string): boolean {
-  return !env.TELEGRAM_CHAT_ID || String(chatId) === String(env.TELEGRAM_CHAT_ID);
+  if (!env.TELEGRAM_CHAT_ID) return false;
+  return String(chatId) === String(env.TELEGRAM_CHAT_ID);
 }
 
 function parseProblems(json: string): AuditProblem[] {
@@ -295,7 +296,19 @@ async function sentCommand(env: Env, chatId: number, args: string): Promise<void
     await sendMessage(env, chatId, "Нет сообщения. /draft id");
     return;
   }
-  await db.markDraftSent(env, message.id);
+  if (message.status === "sent") {
+    await sendMessage(env, chatId, `#${id} уже отмечен отправленным. Повторно касание не засчитываю.`);
+    return;
+  }
+  if (message.status === "skipped") {
+    await sendMessage(env, chatId, `#${id}: последний черновик пропущен. Сделай новый: /draft ${id}`);
+    return;
+  }
+  const marked = await db.markDraftSent(env, message.id);
+  if (!marked) {
+    await sendMessage(env, chatId, `#${id} уже отмечен отправленным. Повторно касание не засчитываю.`);
+    return;
+  }
   const touch = await db.bumpTouch(env, id);
   const next = db.nextFollowUpDate(touch);
   await db.setNextAction(env, id, next);
@@ -397,17 +410,33 @@ export async function sendFollowUpReminders(env: Env): Promise<void> {
   if (!chatId) return;
   const due = await db.dueFollowUps(env, 10);
   for (const lead of due) {
-    await sendMessage(
+    const latest = await db.getLatestMessage(env, lead.id);
+    let nextStep = `Следующий шаг: /draft ${lead.id}`;
+    if (latest?.status === "approved") {
+      nextStep = `Черновик одобрен. Отправь и отметь: /sent ${lead.id}`;
+    } else if (latest?.status === "draft") {
+      nextStep = `Черновик готов. Проверь, одобри и отправь, потом /sent ${lead.id}`;
+    }
+    const sent = await sendMessage(
       env,
       chatId,
       [
         `Напоминание: #${lead.id} ${lead.company}`,
         `Статус: ${lead.status}, касаний: ${lead.touch_count}`,
-        `Следующий шаг: /draft ${lead.id}`,
+        nextStep,
       ].join("\n"),
     );
-    await db.setNextAction(env, lead.id, null);
-    await db.logEvent(env, lead.id, "followup_reminded", {});
+    if (!sent.ok) {
+      await db.logEvent(env, lead.id, "followup_reminder_failed", {
+        description: sent.description || "unknown",
+      });
+      continue;
+    }
+    // Повторять раз в день, пока лид не получит действие.
+    await db.setNextAction(env, lead.id, addDaysIso(1));
+    await db.logEvent(env, lead.id, "followup_reminded", {
+      draftStatus: latest?.status ?? null,
+    });
   }
 }
 

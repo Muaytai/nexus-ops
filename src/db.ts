@@ -178,10 +178,13 @@ export async function markDraftSkipped(env: Env, messageId: number): Promise<voi
   await env.DB.prepare("UPDATE messages SET status = 'skipped' WHERE id = ?").bind(messageId).run();
 }
 
-export async function markDraftSent(env: Env, messageId: number): Promise<void> {
-  await env.DB.prepare("UPDATE messages SET status = 'sent', sent_at = ? WHERE id = ?")
+export async function markDraftSent(env: Env, messageId: number): Promise<boolean> {
+  const result = await env.DB.prepare(
+    "UPDATE messages SET status = 'sent', sent_at = ? WHERE id = ? AND status IN ('draft', 'approved')",
+  )
     .bind(nowIso(), messageId)
     .run();
+  return Number(result.meta.changes ?? 0) > 0;
 }
 
 export async function addReply(
