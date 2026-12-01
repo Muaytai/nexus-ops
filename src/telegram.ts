@@ -218,11 +218,13 @@ async function leadCommand(env: Env, chatId: number, args: string): Promise<void
     `Сайт: ${lead.site || "нет"}`,
     `Источник: ${lead.source}`,
     `Контакт: ${lead.handle || lead.owner_name || "—"}`,
+    `Город: ${lead.city}`,
     `Статус: ${lead.status}`,
     `Оценка: ${lead.score}/100`,
     `Касаний: ${lead.touch_count}`,
     `Следующее действие: ${formatDate(lead.next_action_at)}`,
   ];
+  if (lead.notes) lines.push("", `Заметки: ${lead.notes}`);
   if (problems.length > 0) lines.push("", "Проблемы:", formatProblems(problems));
   if (message) lines.push("", `Последнее сообщение: ${message.status}`);
   await sendMessage(env, chatId, lines.join("\n"));
