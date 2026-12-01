@@ -217,8 +217,9 @@ export async function auditSite(url: string, pagespeedKey?: string): Promise<Aud
   if (!facts.https) {
     problems.push({
       code: "no_https",
-      title: "Нет HTTPS",
-      evidence: "Сайт открывается по HTTP — браузеры помечают его как небезопасный.",
+      title: "HTTP без перенаправления на HTTPS",
+      evidence:
+        "Сайт открывается по HTTP и не перенаправляет на HTTPS — браузеры могут показывать предупреждение о небезопасном соединении.",
       severity: 3,
     });
   }
