@@ -1,4 +1,5 @@
-import { auditLeadSite, type AuditProblem } from "./audit";
+import type { AuditProblem } from "./audit";
+import { runLeadAudit } from "./audit-service";
 import * as db from "./db";
 import { buildDraft, buildFollowUp } from "./draft";
 import type { Env } from "./env";
@@ -236,16 +237,8 @@ async function auditCommand(env: Env, chatId: number, args: string): Promise<voi
   const lead = lookup.lead;
   const id = lead.id;
   await sendMessage(env, chatId, `Аудит #${id} ${lead.company} запущен. Это займёт до 30 секунд.`);
-  const result = await auditLeadSite(normalizeUrl(lead.site), env.PAGESPEED_API_KEY);
-  const parked = result.problems.some((problem) => problem.code === "site_parked");
-  await db.saveAudit(env, id, result.facts, result.problems);
-  await db.setLeadScore(env, id, result.score);
-  await db.setLeadStatus(env, id, parked ? "lost" : "audited");
-  await db.logEvent(env, id, "audit_completed", {
-    score: result.score,
-    problems: result.problems.map((problem) => problem.code),
-  });
-  if (parked) {
+  const result = await runLeadAudit(env, lead);
+  if (result.parked) {
     await sendMessage(
       env,
       chatId,

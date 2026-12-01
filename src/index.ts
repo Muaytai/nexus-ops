@@ -1,4 +1,5 @@
-import { auditLeadSite, type AuditProblem } from "./audit";
+import type { AuditProblem } from "./audit";
+import { runLeadAudit } from "./audit-service";
 import * as db from "./db";
 import { buildDraft } from "./draft";
 import type { Env } from "./env";
@@ -88,14 +89,7 @@ async function handleApi(
     if (segments.length === 4 && segments[3] === "audit" && method === "POST") {
       const lead = await db.getLead(env, id);
       if (!lead) return json({ ok: false, error: "not found" }, 404);
-      const result = await auditLeadSite(normalizeUrl(lead.site), env.PAGESPEED_API_KEY);
-      await db.saveAudit(env, id, result.facts, result.problems);
-      await db.setLeadScore(env, id, result.score);
-      await db.setLeadStatus(env, id, "audited");
-      await db.logEvent(env, id, "audit_completed", {
-        score: result.score,
-        problems: result.problems.map((problem) => problem.code),
-      });
+      const result = await runLeadAudit(env, lead);
       return json({ ok: true, leadId: id, ...result });
     }
 
