@@ -16,6 +16,9 @@ export async function runLeadAudit(env: Env, lead: db.Lead): Promise<AuditRunRes
   await db.saveAudit(env, lead.id, result.facts, result.problems);
   await db.setLeadScore(env, lead.id, result.score);
   await db.setLeadStatus(env, lead.id, status);
+  if (result.facts.httpsUrl && result.facts.httpsUrl !== lead.site) {
+    await db.setLeadSite(env, lead.id, result.facts.httpsUrl);
+  }
   await db.logEvent(env, lead.id, "audit_completed", {
     score: result.score,
     problems: result.problems.map((problem) => problem.code),

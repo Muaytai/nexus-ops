@@ -141,7 +141,9 @@ async function handleApi(
       if (!lead) return json({ ok: false, error: "not found" }, 404);
       const audit = await db.getLatestAudit(env, id);
       if (!audit) return json({ ok: false, error: "audit required" }, 409);
-      const result = await buildDraft(env, lead, parseProblems(audit.problems_json));
+      const problems = parseProblems(audit.problems_json);
+      if (problems.length === 0) return json({ ok: false, error: "no problems found" }, 409);
+      const result = await buildDraft(env, lead, problems);
       const messageId = await db.addMessage(env, id, "first", result.body);
       await db.setLeadStatus(env, id, "drafted");
       await db.logEvent(env, id, "draft_created", { messageId, source: result.source });

@@ -3,6 +3,8 @@ export interface AuditFacts {
   finalUrl: string;
   status: number | null;
   https: boolean;
+  httpsRedirect: boolean;
+  httpsUrl: string | null;
   title: string;
   description: string;
   viewport: boolean;
@@ -113,7 +115,9 @@ function emptyFacts(url: string, error: string): AuditFacts {
     url,
     finalUrl: url,
     status: null,
-    https: url.startsWith("https://"),
+    https: false,
+    httpsRedirect: false,
+    httpsUrl: null,
     title: "",
     description: "",
     viewport: false,
@@ -131,28 +135,62 @@ function emptyFacts(url: string, error: string): AuditFacts {
   };
 }
 
-export async function auditSite(url: string, pagespeedKey?: string): Promise<AuditResult> {
-  const started = Date.now();
-  let response: Response;
+const FETCH_HEADERS = {
+  "user-agent": USER_AGENT,
+  accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+};
+
+async function loadPage(url: string): Promise<{ response: Response; html: string } | null> {
   try {
-    response = await fetch(url, {
+    const response = await fetch(url, {
       redirect: "follow",
-      headers: {
-        "user-agent": USER_AGENT,
-        accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-      },
+      headers: FETCH_HEADERS,
       signal: AbortSignal.timeout(15_000),
     });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "fetch failed";
-    const facts = emptyFacts(url, message);
+    const html = await response.text();
+    return { response, html };
+  } catch {
+    return null;
+  }
+}
+
+async function probeHttps(url: string): Promise<boolean> {
+  const httpsUrl = url.replace(/^http:\/\//i, "https://");
+  if (httpsUrl === url) return false;
+  try {
+    const response = await fetch(httpsUrl, {
+      redirect: "follow",
+      headers: FETCH_HEADERS,
+      signal: AbortSignal.timeout(10_000),
+    });
+    const ok = response.status >= 200 && response.status < 400;
+    await response.body?.cancel();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function auditSite(url: string, pagespeedKey?: string): Promise<AuditResult> {
+  const started = Date.now();
+  let page = await loadPage(url);
+
+  if (!page) {
+    const fallbackUrl = url.startsWith("https://")
+      ? url.replace(/^https:\/\//i, "http://")
+      : url.replace(/^http:\/\//i, "https://");
+    if (fallbackUrl !== url) page = await loadPage(fallbackUrl);
+  }
+
+  if (!page) {
+    const facts = emptyFacts(url, "fetch failed");
     return {
       facts,
       problems: [
         {
           code: "site_unreachable",
           title: "Сайт недоступен",
-          evidence: `Запрос к ${url} завершился ошибкой: ${message}`,
+          evidence: `Запрос к ${url} завершился ошибкой: сайт не ответил.`,
           severity: 3,
         },
       ],
@@ -160,7 +198,26 @@ export async function auditSite(url: string, pagespeedKey?: string): Promise<Aud
     };
   }
 
-  const html = await response.text();
+  const response = page.response;
+  const html = page.html;
+  const finalUrl = response.url || url;
+  let httpsAvailable = finalUrl.startsWith("https://");
+  let httpsRedirect = httpsAvailable;
+
+  if (!httpsAvailable && url.startsWith("http://")) {
+    const httpsOk = await probeHttps(finalUrl);
+    if (httpsOk) {
+      httpsAvailable = true;
+      httpsRedirect = false;
+    }
+  }
+
+  const httpsUrl = httpsAvailable
+    ? finalUrl.startsWith("https://")
+      ? finalUrl
+      : finalUrl.replace(/^http:\/\//i, "https://")
+    : null;
+
   const bytes = new TextEncoder().encode(html).length;
   const loadMs = Date.now() - started;
   const generator = firstMatch(html, [
@@ -174,9 +231,11 @@ export async function auditSite(url: string, pagespeedKey?: string): Promise<Aud
 
   const facts: AuditFacts = {
     url,
-    finalUrl: response.url || url,
+    finalUrl,
     status: response.status,
-    https: (response.url || url).startsWith("https://"),
+    https: httpsAvailable,
+    httpsRedirect,
+    httpsUrl,
     title: firstMatch(html, [/<title[^>]*>([\s\S]*?)<\/title>/i]),
     description: firstMatch(html, [
       /<meta[^>]+name=["']description["'][^>]*content=["']([^"']*)["']/i,
@@ -196,7 +255,7 @@ export async function auditSite(url: string, pagespeedKey?: string): Promise<Aud
     error: null,
   };
 
-  const psi = await fetchPageSpeed(facts.finalUrl, pagespeedKey);
+  const psi = await fetchPageSpeed(facts.httpsUrl || facts.finalUrl, pagespeedKey);
   facts.psiScore = psi.score;
   facts.lcpMs = psi.lcpMs;
 
@@ -217,9 +276,9 @@ export async function auditSite(url: string, pagespeedKey?: string): Promise<Aud
   if (!facts.https) {
     problems.push({
       code: "no_https",
-      title: "HTTP без перенаправления на HTTPS",
+      title: "Нет HTTPS",
       evidence:
-        "Сайт открывается по HTTP и не перенаправляет на HTTPS — браузеры могут показывать предупреждение о небезопасном соединении.",
+        "Сайт не открывается по защищённому адресу HTTPS — браузеры могут показывать предупреждение о небезопасном соединении.",
       severity: 3,
     });
   }

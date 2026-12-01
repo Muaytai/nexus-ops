@@ -115,6 +115,12 @@ export async function setLeadScore(env: Env, id: number, score: number): Promise
     .run();
 }
 
+export async function setLeadSite(env: Env, id: number, site: string): Promise<void> {
+  await env.DB.prepare("UPDATE leads SET site = ?, updated_at = ? WHERE id = ?")
+    .bind(site, nowIso(), id)
+    .run();
+}
+
 export async function setNextAction(env: Env, id: number, iso: string | null): Promise<void> {
   await env.DB.prepare("UPDATE leads SET next_action_at = ?, updated_at = ? WHERE id = ?")
     .bind(iso, nowIso(), id)

@@ -291,6 +291,14 @@ async function draftCommand(env: Env, chatId: number, args: string): Promise<voi
     return;
   }
   const problems = parseProblems(audit.problems_json);
+  if (problems.length === 0 && lead.touch_count === 0) {
+    await sendMessage(
+      env,
+      chatId,
+      `#${id} ${lead.company}\nАудит не нашёл явных проблем. Черновик не готовлю — нечего предлагать.`,
+    );
+    return;
+  }
   const touch = lead.touch_count + 1;
   const result =
     lead.touch_count === 0
