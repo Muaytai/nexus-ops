@@ -4,6 +4,14 @@
 
 > После перерыва: смотри раздел «Дальше по шагам». Всё выполненное отмечено `[x]`.
 
+## Сейчас нужно от тебя
+
+1. Создать бота у `@BotFather` (`/newbot`) и сохранить токен в файл `C:\Temp\opencode\telegram-token.txt` — **не присылать токен в чат**.
+2. Написать здесь «токен сохранён».
+3. После ответа бота на `/start` — прислать `Chat ID`.
+
+Секреты, вебхук и проверки агент сделает сам.
+
 ## Сделано
 
 ### 2026-11-28 — v0
@@ -37,7 +45,7 @@
 - [x] Проверено: `/api/leads` без токена — `401`, с токеном — `200`; вебхук без секрета — `401`.
 - [x] MCP Cloudflare добавлен в `C:\Users\Makc\.config\opencode\opencode.jsonc`; нужен вход через `/mcps`.
 - [x] Установлены все 24 Cloudflare skills (`cloudflare/skills`): `wrangler`, `workers-*`, `durable-objects`, `cloudflare-app-bootstrap` и др.
-- [x] Просмотрен каталог `ComposioHQ/awesome-claude-skills`; отобраны 4 безопасных skill без скриптов: `lead-research-assistant`, `content-research-writer`, `changelog-generator`, `competitive-ads-extractor`.
+- [x] Просмотрен каталог `ComposioHQ/awesome-claude-skills`; установлены 4 безопасных skill без скриптов: `lead-research-assistant`, `content-research-writer`, `changelog-generator`, `competitive-ads-extractor`.
 
 ## Чего не хватает
 
@@ -60,10 +68,7 @@
    ```
 5. [ ] Выполнить Definition of done v0: 20 лидов, 10 аудитов, 10 отправленных вручную сообщений, ≥1 ответ, ноль автоотправок.
 6. [ ] Авторизовать Cloudflare MCP: в OpenCode выполнить `/mcps` → `cloudflare` → Sign in.
-7. [ ] Установить 4 выбранных skill из ComposioHQ (см. журнал выше):
-   ```powershell
-   npx -y skills add ComposioHQ/awesome-claude-skills --skill "lead-research-assistant,content-research-writer,changelog-generator,competitive-ads-extractor" --global --yes
-   ```
+7. [x] Установлены 4 skill из ComposioHQ (`lead-research-assistant`, `content-research-writer`, `changelog-generator`, `competitive-ads-extractor`).
 8. [ ] Опционально установить `cf` CLI: `npm install -g cf`, затем `cf auth login`.
 
 ## Полезное
