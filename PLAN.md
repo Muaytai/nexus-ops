@@ -47,23 +47,28 @@
 - [x] Вебхук установлен: `https://nexus-ops.muay-tai.workers.dev/telegram/webhook`, `pending=0`.
 - [x] `TELEGRAM_CHAT_ID` = `1912263952` добавлен; `getChat` подтвердил приватный чат `@Muaytaika`.
 - [x] Вебхук проверен вручную: POST с секретом → `200 {"ok":true}`; тестовое сообщение доставлено (message_id 6).
+- [x] UX: `/lead`, `/audit`, `/draft` без ID берут последний лид; ошибки стали понятнее. Коммит `c1e9a46`.
+- [x] Аудит распознаёт парковку домена (`site_parked`) и снимает лид в `lost`. Коммит `d60b96a`.
+- [x] Проверено на production: `/audit` без ID → лид #1; `autoplus.by` оказался парковкой, статус `lost`, score 0.
 
 ## Чего не хватает
 
+- [ ] В базе только тестовый `АвтоПлюс` (`autoplus.by` — парковка, снят). Нужен реальный лид.
 - [ ] Опционально: `PAGESPEED_API_KEY`, CLI `cf`.
 
 ## Дальше по шагам
 
 1. [x] Создать бота у `@BotFather` и добавить `TELEGRAM_BOT_TOKEN` в секреты (бот `@nexsus_sitebot`).
 2. [x] Открыть бота и отправить `/start`; `TELEGRAM_CHAT_ID` добавлен.
-3. [ ] Прогнать production-сценарий на реальном лиде: `/add`, `/audit`, `/draft`, `/approve`, `/sent`, `/reply`, `/stop`.
-4. [ ] Опционально включить PageSpeed:
+3. [ ] Добавить реальный лид (действующий сайт, не парковка): `/add Компания | сайт | источник | имя | @telegram`.
+4. [ ] Прогнать production-сценарий: `/audit`, `/draft`, `/approve`, `/sent`, `/reply`, `/stop`.
+5. [ ] Опционально включить PageSpeed:
    ```powershell
    npx wrangler secret put PAGESPEED_API_KEY
    ```
-5. [ ] Выполнить Definition of done v0: 20 лидов, 10 аудитов, 10 отправленных вручную сообщений, ≥1 ответ, ноль автоотправок.
-6. [x] Авторизовать Cloudflare MCP: `/mcps` → `cloudflare` → Sign in.
-7. [ ] Опционально установить `cf` CLI: `npm install -g cf`, затем `cf auth login`.
+6. [ ] Выполнить Definition of done v0: 20 лидов, 10 аудитов, 10 отправленных вручную сообщений, ≥1 ответ, ноль автоотправок.
+7. [x] Авторизовать Cloudflare MCP: `/mcps` → `cloudflare` → Sign in.
+8. [ ] Опционально установить `cf` CLI: `npm install -g cf`, затем `cf auth login`.
 
 ## Полезное
 
