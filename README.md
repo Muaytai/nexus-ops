@@ -68,6 +68,7 @@ new → audited → drafted → approved → contacted → replied → qualified
 
 ## Документы
 
+- `PLAN.md` — что сделано и что делать дальше.
 - `docs/legal-checklist.md` — НПД и договоры.
 - `docs/icp.md` — портрет клиента.
 - `docs/offer.md` — пакеты и цены.
