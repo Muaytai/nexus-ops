@@ -87,6 +87,10 @@ export async function getLead(env: Env, id: number): Promise<Lead | null> {
   return env.DB.prepare("SELECT * FROM leads WHERE id = ?").bind(id).first<Lead>();
 }
 
+export async function getLatestLead(env: Env): Promise<Lead | null> {
+  return env.DB.prepare("SELECT * FROM leads ORDER BY id DESC LIMIT 1").first<Lead>();
+}
+
 export async function listLeads(env: Env, status: string | null, limit = 10): Promise<Lead[]> {
   const rows = await env.DB.prepare(
     `SELECT * FROM leads

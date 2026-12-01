@@ -127,9 +127,9 @@ function usage(): string {
     "",
     "Работа с лидом:",
     "/list [статус] — последние лиды",
-    "/lead 12 — карточка",
-    "/audit 12 — проверить сайт",
-    "/draft 12 — черновик сообщения",
+    "/lead [12] — карточка (без ID — последний)",
+    "/audit [12] — проверить сайт (без ID — последний)",
+    "/draft [12] — черновик (без ID — последний)",
     "/approve 12 — одобрить",
     "/sent 12 — отметить отправленным",
     "/reply 12 текст — записать ответ",
@@ -173,13 +173,42 @@ async function listCommand(env: Env, chatId: number, args: string): Promise<void
   await sendMessage(env, chatId, lines.join("\n"));
 }
 
+type LeadLookup =
+  | { kind: "latest"; lead: db.Lead | null }
+  | { kind: "explicit"; id: number; lead: db.Lead | null }
+  | { kind: "invalid"; lead: null };
+
+function parseLeadId(args: string): number | null {
+  const trimmed = args.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const id = Number.parseInt(trimmed, 10);
+  return Number.isFinite(id) ? id : null;
+}
+
+async function lookupLead(env: Env, args: string): Promise<LeadLookup> {
+  const trimmed = args.trim();
+  if (!trimmed) return { kind: "latest", lead: await db.getLatestLead(env) };
+  const id = parseLeadId(trimmed);
+  if (id === null) return { kind: "invalid", lead: null };
+  return { kind: "explicit", id, lead: await db.getLead(env, id) };
+}
+
+function leadLookupError(lookup: LeadLookup, command: string): string {
+  if (lookup.kind === "explicit") return `Лид #${lookup.id} не найден. /list`;
+  if (lookup.kind === "latest") {
+    return "В базе пока нет лидов. Добавь: /add Компания | сайт | источник";
+  }
+  return `Укажи ID лида, например /${command} 1. Список: /list`;
+}
+
 async function leadCommand(env: Env, chatId: number, args: string): Promise<void> {
-  const id = Number.parseInt(args, 10);
-  const lead = Number.isFinite(id) ? await db.getLead(env, id) : null;
-  if (!lead) {
-    await sendMessage(env, chatId, "Лид не найден. /list");
+  const lookup = await lookupLead(env, args);
+  if (!lookup.lead) {
+    await sendMessage(env, chatId, leadLookupError(lookup, "lead"));
     return;
   }
+  const lead = lookup.lead;
+  const id = lead.id;
   const audit = await db.getLatestAudit(env, id);
   const message = await db.getLatestMessage(env, id);
   const problems = audit ? parseProblems(audit.problems_json) : [];
@@ -199,13 +228,14 @@ async function leadCommand(env: Env, chatId: number, args: string): Promise<void
 }
 
 async function auditCommand(env: Env, chatId: number, args: string): Promise<void> {
-  const id = Number.parseInt(args, 10);
-  const lead = Number.isFinite(id) ? await db.getLead(env, id) : null;
-  if (!lead) {
-    await sendMessage(env, chatId, "Лид не найден. /list");
+  const lookup = await lookupLead(env, args);
+  if (!lookup.lead) {
+    await sendMessage(env, chatId, leadLookupError(lookup, "audit"));
     return;
   }
-  await sendMessage(env, chatId, `Аудит #${id} запущен. Это займёт до 30 секунд.`);
+  const lead = lookup.lead;
+  const id = lead.id;
+  await sendMessage(env, chatId, `Аудит #${id} ${lead.company} запущен. Это займёт до 30 секунд.`);
   const result = await auditLeadSite(normalizeUrl(lead.site), env.PAGESPEED_API_KEY);
   await db.saveAudit(env, id, result.facts, result.problems);
   await db.setLeadScore(env, id, result.score);
@@ -229,12 +259,13 @@ async function auditCommand(env: Env, chatId: number, args: string): Promise<voi
 }
 
 async function draftCommand(env: Env, chatId: number, args: string): Promise<void> {
-  const id = Number.parseInt(args, 10);
-  const lead = Number.isFinite(id) ? await db.getLead(env, id) : null;
-  if (!lead) {
-    await sendMessage(env, chatId, "Лид не найден. /list");
+  const lookup = await lookupLead(env, args);
+  if (!lookup.lead) {
+    await sendMessage(env, chatId, leadLookupError(lookup, "draft"));
     return;
   }
+  const lead = lookup.lead;
+  const id = lead.id;
   if (lead.status === "suppressed" || lead.status === "lost") {
     await sendMessage(env, chatId, `#${id} в статусе «${lead.status}». Новые сообщения не готовлю.`);
     return;
@@ -285,10 +316,14 @@ async function draftCommand(env: Env, chatId: number, args: string): Promise<voi
 }
 
 async function approveCommand(env: Env, chatId: number, args: string): Promise<void> {
-  const id = Number.parseInt(args, 10);
-  const lead = Number.isFinite(id) ? await db.getLead(env, id) : null;
+  const id = parseLeadId(args);
+  if (id === null) {
+    await sendMessage(env, chatId, "Укажи ID: /approve 1");
+    return;
+  }
+  const lead = await db.getLead(env, id);
   if (!lead) {
-    await sendMessage(env, chatId, "Лид не найден. /list");
+    await sendMessage(env, chatId, `Лид #${id} не найден. /list`);
     return;
   }
   if (lead.status === "suppressed" || lead.status === "lost") {
@@ -306,10 +341,14 @@ async function approveCommand(env: Env, chatId: number, args: string): Promise<v
 }
 
 async function sentCommand(env: Env, chatId: number, args: string): Promise<void> {
-  const id = Number.parseInt(args, 10);
-  const lead = Number.isFinite(id) ? await db.getLead(env, id) : null;
+  const id = parseLeadId(args);
+  if (id === null) {
+    await sendMessage(env, chatId, "Укажи ID: /sent 1");
+    return;
+  }
+  const lead = await db.getLead(env, id);
   if (!lead) {
-    await sendMessage(env, chatId, "Лид не найден. /list");
+    await sendMessage(env, chatId, `Лид #${id} не найден. /list`);
     return;
   }
   const message = await db.getLatestMessage(env, id);
@@ -354,7 +393,7 @@ async function replyCommand(env: Env, chatId: number, args: string): Promise<voi
   const body = match[2].trim();
   const lead = await db.getLead(env, id);
   if (!lead) {
-    await sendMessage(env, chatId, "Лид не найден. /list");
+    await sendMessage(env, chatId, `Лид #${id} не найден. /list`);
     return;
   }
 
