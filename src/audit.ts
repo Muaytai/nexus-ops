@@ -284,11 +284,19 @@ export async function auditSite(url: string, pagespeedKey?: string): Promise<Aud
       severity: 2,
     });
   }
-  if (facts.forms === 0 && facts.phones.length === 0 && !facts.telegram && !facts.whatsapp) {
+  const hasMessenger = facts.telegram || facts.whatsapp;
+  if (facts.forms === 0 && facts.phones.length === 0 && !hasMessenger) {
     problems.push({
       code: "no_contact_path",
       title: "Нет понятного способа оставить заявку",
       evidence: "На странице не найдено ни формы, ни телефона, ни ссылки на Telegram/WhatsApp.",
+      severity: 3,
+    });
+  } else if (facts.forms === 0 && !hasMessenger && facts.phones.length > 0) {
+    problems.push({
+      code: "phone_only",
+      title: "Заявку можно оставить только по звонку",
+      evidence: "На сайте нет формы и ссылки на Telegram/WhatsApp — клиенту остаётся только звонить.",
       severity: 2,
     });
   }
@@ -297,6 +305,14 @@ export async function auditSite(url: string, pagespeedKey?: string): Promise<Aud
       code: "heavy_page",
       title: "Тяжёлая страница",
       evidence: `HTML весит ${(facts.bytes / 1024 / 1024).toFixed(1)} МБ — это замедляет загрузку.`,
+      severity: 2,
+    });
+  }
+  if (facts.loadMs > 3_000) {
+    problems.push({
+      code: "slow_response",
+      title: "Сайт долго отвечает",
+      evidence: `Главная страница отдаётся за ${(facts.loadMs / 1000).toFixed(1)} с при норме до 1–2 с.`,
       severity: 2,
     });
   }
