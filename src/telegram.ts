@@ -318,7 +318,7 @@ async function draftCommand(env: Env, chatId: number, args: string): Promise<voi
   await sendMessage(
     env,
     chatId,
-    `#${id} ${lead.company}\nКасание ${touch} · ${result.source}\n\n${result.body}`,
+    `#${id} ${lead.company}\nКанал: ${lead.channel}${lead.handle ? ` · ${lead.handle}` : ""}\nКасание ${touch} · ${result.source}\n\n${result.body}`,
     keyboard,
   );
 }
@@ -345,7 +345,11 @@ async function approveCommand(env: Env, chatId: number, args: string): Promise<v
   }
   await db.markDraftApproved(env, draft.id);
   await db.setLeadStatus(env, id, "approved");
-  await sendMessage(env, chatId, `#${id} одобрен. Отправь вручную и напиши /sent ${id}.`);
+  await sendMessage(
+    env,
+    chatId,
+    `#${id} одобрен. Отправь вручную (${lead.channel}${lead.handle ? `: ${lead.handle}` : ""}) и напиши /sent ${id}.`,
+  );
 }
 
 async function sentCommand(env: Env, chatId: number, args: string): Promise<void> {
@@ -553,7 +557,11 @@ async function handleCallback(
     await db.markDraftApproved(env, draft.id);
     await db.setLeadStatus(env, id, "approved");
     await answerCallback(env, query.id, "Одобрено");
-    await sendMessage(env, chatId, `#${id} одобрен. Отправь вручную и напиши /sent ${id}.`);
+    await sendMessage(
+    env,
+    chatId,
+    `#${id} одобрен. Отправь вручную (${lead.channel}${lead.handle ? `: ${lead.handle}` : ""}) и напиши /sent ${id}.`,
+  );
     return;
   }
 
