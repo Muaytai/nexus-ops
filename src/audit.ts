@@ -201,6 +201,19 @@ export async function auditSite(url: string, pagespeedKey?: string): Promise<Aud
   facts.lcpMs = psi.lcpMs;
 
   const problems: AuditProblem[] = [];
+  const pageText = `${facts.title} ${facts.h1} ${facts.description}`.toLowerCase();
+  const parked =
+    /выставлен[ао]? на продажу|домен[^\n]{0,40}прода|domain (?:is )?for sale|buy this domain|parked domain/.test(
+      pageText,
+    );
+  if (parked) {
+    problems.push({
+      code: "site_parked",
+      title: "Домен выставлен на продажу",
+      evidence: `Страница выглядит как парковка домена: «${facts.title || facts.h1 || facts.finalUrl}».`,
+      severity: 3,
+    });
+  }
   if (!facts.https) {
     problems.push({
       code: "no_https",
@@ -289,7 +302,7 @@ export async function auditSite(url: string, pagespeedKey?: string): Promise<Aud
   }
 
   problems.sort((a, b) => b.severity - a.severity);
-  const score = Math.min(100, problems.reduce((sum, problem) => sum + problem.severity * 12, 0));
+  const score = parked ? 0 : Math.min(100, problems.reduce((sum, problem) => sum + problem.severity * 12, 0));
 
   return { facts, problems, score };
 }

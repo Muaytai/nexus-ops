@@ -237,13 +237,26 @@ async function auditCommand(env: Env, chatId: number, args: string): Promise<voi
   const id = lead.id;
   await sendMessage(env, chatId, `Аудит #${id} ${lead.company} запущен. Это займёт до 30 секунд.`);
   const result = await auditLeadSite(normalizeUrl(lead.site), env.PAGESPEED_API_KEY);
+  const parked = result.problems.some((problem) => problem.code === "site_parked");
   await db.saveAudit(env, id, result.facts, result.problems);
   await db.setLeadScore(env, id, result.score);
-  await db.setLeadStatus(env, id, "audited");
+  await db.setLeadStatus(env, id, parked ? "lost" : "audited");
   await db.logEvent(env, id, "audit_completed", {
     score: result.score,
     problems: result.problems.map((problem) => problem.code),
   });
+  if (parked) {
+    await sendMessage(
+      env,
+      chatId,
+      [
+        `#${id} ${lead.company}`,
+        "Домен выставлен на продажу — это не действующий бизнес.",
+        "Лид снят, писать ему не буду.",
+      ].join("\n"),
+    );
+    return;
+  }
   await sendMessage(
     env,
     chatId,
