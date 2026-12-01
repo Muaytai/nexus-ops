@@ -68,8 +68,7 @@
    ```
 5. [ ] Выполнить Definition of done v0: 20 лидов, 10 аудитов, 10 отправленных вручную сообщений, ≥1 ответ, ноль автоотправок.
 6. [ ] Авторизовать Cloudflare MCP: в OpenCode выполнить `/mcps` → `cloudflare` → Sign in.
-7. [x] Установлены 4 skill из ComposioHQ (`lead-research-assistant`, `content-research-writer`, `changelog-generator`, `competitive-ads-extractor`).
-8. [ ] Опционально установить `cf` CLI: `npm install -g cf`, затем `cf auth login`.
+7. [ ] Опционально установить `cf` CLI: `npm install -g cf`, затем `cf auth login`.
 
 ## Полезное
 
