@@ -130,7 +130,7 @@ function usage(): string {
     "/list [статус] — последние лиды",
     "/lead [12] — карточка (без ID — последний)",
     "/audit [12] — проверить сайт (без ID — последний)",
-    "/draft [12] — черновик (без ID — последний)",
+    "/draft [12] — черновик (без ID — ближайший с проблемами)",
     "/approve 12 — одобрить",
     "/sent 12 — отметить отправленным",
     "/reply 12 текст — записать ответ",
@@ -252,24 +252,33 @@ async function auditCommand(env: Env, chatId: number, args: string): Promise<voi
     );
     return;
   }
-  await sendMessage(
-    env,
-    chatId,
-    [
-      `#${id} ${lead.company}`,
-      `Оценка возможности: ${result.score}/100`,
-      "",
-      formatProblems(result.problems),
-      "",
-      `Черновик: /draft ${id}`,
-    ].join("\n"),
-  );
+  const lines = [
+    `#${id} ${lead.company}`,
+    `Оценка возможности: ${result.score}/100`,
+    "",
+    formatProblems(result.problems),
+  ];
+  if (result.problems.length > 0) {
+    lines.push("", `Черновик: /draft ${id}`);
+  } else {
+    lines.push("", "Черновик не готовлю — нечего предлагать.");
+  }
+  await sendMessage(env, chatId, lines.join("\n"));
 }
 
 async function draftCommand(env: Env, chatId: number, args: string): Promise<void> {
-  const lookup = await lookupLead(env, args);
+  const explicit = args.trim().length > 0;
+  const lookup: LeadLookup = explicit
+    ? await lookupLead(env, args)
+    : { kind: "latest", lead: await db.getLatestDraftableLead(env) };
   if (!lookup.lead) {
-    await sendMessage(env, chatId, leadLookupError(lookup, "draft"));
+    await sendMessage(
+      env,
+      chatId,
+      explicit
+        ? leadLookupError(lookup, "draft")
+        : "Нет лидов с найденными проблемами. Добавь лид и запусти /audit.",
+    );
     return;
   }
   const lead = lookup.lead;

@@ -91,6 +91,19 @@ export async function getLatestLead(env: Env): Promise<Lead | null> {
   return env.DB.prepare("SELECT * FROM leads ORDER BY id DESC LIMIT 1").first<Lead>();
 }
 
+export async function getLatestDraftableLead(env: Env): Promise<Lead | null> {
+  return env.DB.prepare(
+    `SELECT l.* FROM leads l
+     JOIN audits a ON a.id = (
+       SELECT id FROM audits WHERE lead_id = l.id ORDER BY id DESC LIMIT 1
+     )
+     WHERE l.status IN ('new', 'audited', 'drafted')
+       AND a.problems_json != '[]'
+     ORDER BY l.id DESC
+     LIMIT 1`,
+  ).first<Lead>();
+}
+
 export async function listLeads(env: Env, status: string | null, limit = 10): Promise<Lead[]> {
   const rows = await env.DB.prepare(
     `SELECT * FROM leads
