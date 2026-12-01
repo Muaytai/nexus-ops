@@ -6,11 +6,10 @@
 
 ## Сейчас нужно от тебя
 
-1. Создать бота у `@BotFather` (`/newbot`) и сохранить токен в файл `C:\Temp\opencode\telegram-token.txt` — **не присылать токен в чат**.
-2. Написать здесь «токен сохранён».
-3. После ответа бота на `/start` — прислать `Chat ID`.
+1. Открыть в Telegram бота `@nexsus_sitebot` и отправить `/start`.
+2. Бот ответит `Chat ID: ...` — прислать этот номер сюда.
 
-Секреты, вебхук и проверки агент сделает сам.
+Токен уже добавлен в секреты, вебхук настроен.
 
 ## Сделано
 
@@ -46,20 +45,18 @@
 - [x] MCP Cloudflare добавлен в `C:\Users\Makc\.config\opencode\opencode.jsonc`; нужен вход через `/mcps`.
 - [x] Установлены все 24 Cloudflare skills (`cloudflare/skills`): `wrangler`, `workers-*`, `durable-objects`, `cloudflare-app-bootstrap` и др.
 - [x] Просмотрен каталог `ComposioHQ/awesome-claude-skills`; установлены 4 безопасных skill без скриптов: `lead-research-assistant`, `content-research-writer`, `changelog-generator`, `competitive-ads-extractor`.
+- [x] Cloudflare MCP авторизован; доступно 3053 инструмента.
+- [x] Создан Telegram-бот `@nexsus_sitebot`; `TELEGRAM_BOT_TOKEN` добавлен в секреты.
+- [x] Вебхук установлен: `https://nexus-ops.muay-tai.workers.dev/telegram/webhook`, `pending=0`.
 
 ## Чего не хватает
 
-- [ ] `TELEGRAM_BOT_TOKEN` не задан — бот пока не может отправлять и принимать сообщения.
-- [ ] `TELEGRAM_CHAT_ID` не задан — после токена бот покажет chat id при первом `/start`.
-- [ ] Вебхук Telegram не настроен.
-- [ ] Cloudflare MCP не авторизован — нужен `/mcps` → `cloudflare` → Sign in.
+- [ ] `TELEGRAM_CHAT_ID` не задан — бот пока только показывает chat id при первом сообщении.
 - [ ] Опционально: `PAGESPEED_API_KEY`, CLI `cf`.
 
 ## Дальше по шагам
 
-1. [ ] Создать бота у `@BotFather` (`/newbot`) и сохранить токен **в файл, не в чат**:
-   `C:\Temp\opencode\telegram-token.txt`
-   Затем написать агенту «токен сохранён» — он выполнит `C:\Temp\opencode\setup-telegram.ps1` (секрет + вебхук).
+1. [x] Создать бота у `@BotFather` и добавить `TELEGRAM_BOT_TOKEN` в секреты (бот `@nexsus_sitebot`).
 2. [ ] Открыть бота и отправить `/start`. Он ответит `Chat ID: ...`. Передать номер агенту — он добавит секрет `TELEGRAM_CHAT_ID`.
 3. [ ] Прогнать production-сценарий: `/add`, `/audit`, `/draft`, `/approve`, `/sent`, `/reply`, `/stop`.
 4. [ ] Опционально включить PageSpeed:
@@ -67,7 +64,7 @@
    npx wrangler secret put PAGESPEED_API_KEY
    ```
 5. [ ] Выполнить Definition of done v0: 20 лидов, 10 аудитов, 10 отправленных вручную сообщений, ≥1 ответ, ноль автоотправок.
-6. [ ] Авторизовать Cloudflare MCP: в OpenCode выполнить `/mcps` → `cloudflare` → Sign in.
+6. [x] Авторизовать Cloudflare MCP: `/mcps` → `cloudflare` → Sign in.
 7. [ ] Опционально установить `cf` CLI: `npm install -g cf`, затем `cf auth login`.
 
 ## Полезное
