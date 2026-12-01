@@ -2,6 +2,8 @@
 
 Обновлено: 2026-12-01
 
+> После перерыва: смотри раздел «Дальше по шагам». Всё выполненное отмечено `[x]`.
+
 ## Сделано
 
 ### 2026-11-28 — v0
@@ -34,40 +36,35 @@
 - [x] Секреты `ADMIN_TOKEN` и `TELEGRAM_WEBHOOK_SECRET` созданы (значения — в `C:\Temp\opencode\nexus-ops-secrets.txt`).
 - [x] Проверено: `/api/leads` без токена — `401`, с токеном — `200`; вебхук без секрета — `401`.
 - [x] MCP Cloudflare добавлен в `C:\Users\Makc\.config\opencode\opencode.jsonc`; нужен вход через `/mcps`.
+- [x] Установлены все 24 Cloudflare skills (`cloudflare/skills`): `wrangler`, `workers-*`, `durable-objects`, `cloudflare-app-bootstrap` и др.
+- [x] Просмотрен каталог `ComposioHQ/awesome-claude-skills`; отобраны 4 безопасных skill без скриптов: `lead-research-assistant`, `content-research-writer`, `changelog-generator`, `competitive-ads-extractor`.
 
 ## Чего не хватает
 
 - [ ] `TELEGRAM_BOT_TOKEN` не задан — бот пока не может отправлять и принимать сообщения.
 - [ ] `TELEGRAM_CHAT_ID` не задан — после токена бот покажет chat id при первом `/start`.
 - [ ] Вебхук Telegram не настроен.
-- [ ] Cloudflare skills установлены частично (4 из 24); MCP ещё не авторизован.
+- [ ] Cloudflare MCP не авторизован — нужен `/mcps` → `cloudflare` → Sign in.
 - [ ] Опционально: `PAGESPEED_API_KEY`, CLI `cf`.
 
 ## Дальше по шагам
 
-1. [ ] Создать/взять бота у `@BotFather` и положить токен в секрет:
-   ```powershell
-   npx wrangler secret put TELEGRAM_BOT_TOKEN
-   ```
-2. [ ] Взять `TELEGRAM_WEBHOOK_SECRET` из `C:\Temp\opencode\nexus-ops-secrets.txt` и установить вебхук:
-   ```powershell
-   $token = "<TELEGRAM_BOT_TOKEN>"
-   $secret = "<TELEGRAM_WEBHOOK_SECRET>"
-   curl "https://api.telegram.org/bot$token/setWebhook?url=https://nexus-ops.muay-tai.workers.dev/telegram/webhook&secret_token=$secret"
-   ```
-3. [ ] Открыть бота, отправить `/start`. Он ответит `Chat ID: ...` — записать его:
-   ```powershell
-   npx wrangler secret put TELEGRAM_CHAT_ID
-   ```
-4. [ ] Прогнать production-сценарий: `/add`, `/audit`, `/draft`, `/approve`, `/sent`, `/reply`, `/stop`.
-5. [ ] Опционально включить PageSpeed:
+1. [ ] Создать бота у `@BotFather` (`/newbot`) и сохранить токен **в файл, не в чат**:
+   `C:\Temp\opencode\telegram-token.txt`
+   Затем написать агенту «токен сохранён» — он выполнит `C:\Temp\opencode\setup-telegram.ps1` (секрет + вебхук).
+2. [ ] Открыть бота и отправить `/start`. Он ответит `Chat ID: ...`. Передать номер агенту — он добавит секрет `TELEGRAM_CHAT_ID`.
+3. [ ] Прогнать production-сценарий: `/add`, `/audit`, `/draft`, `/approve`, `/sent`, `/reply`, `/stop`.
+4. [ ] Опционально включить PageSpeed:
    ```powershell
    npx wrangler secret put PAGESPEED_API_KEY
    ```
-6. [ ] Выполнить Definition of done v0: 20 лидов, 10 аудитов, 10 отправленных вручную сообщений, ≥1 ответ, ноль автоотправок.
-7. [ ] Авторизовать Cloudflare MCP: в OpenCode выполнить `/mcps` → `cloudflare` → Sign in.
-8. [ ] Доустановить Cloudflare skills (если нужно): `npx -y skills add cloudflare/skills --skill '*' --yes --global`.
-9. [ ] Опционально установить `cf` CLI: `npm install -g cf`, затем `cf auth login`.
+5. [ ] Выполнить Definition of done v0: 20 лидов, 10 аудитов, 10 отправленных вручную сообщений, ≥1 ответ, ноль автоотправок.
+6. [ ] Авторизовать Cloudflare MCP: в OpenCode выполнить `/mcps` → `cloudflare` → Sign in.
+7. [ ] Установить 4 выбранных skill из ComposioHQ (см. журнал выше):
+   ```powershell
+   npx -y skills add ComposioHQ/awesome-claude-skills --skill "lead-research-assistant,content-research-writer,changelog-generator,competitive-ads-extractor" --global --yes
+   ```
+8. [ ] Опционально установить `cf` CLI: `npm install -g cf`, затем `cf auth login`.
 
 ## Полезное
 
