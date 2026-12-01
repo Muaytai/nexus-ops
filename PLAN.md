@@ -4,12 +4,9 @@
 
 > После перерыва: смотри раздел «Дальше по шагам». Всё выполненное отмечено `[x]`.
 
-## Сейчас нужно от тебя
+## Бот готов
 
-1. Открыть в Telegram бота `@nexsus_sitebot` и отправить `/start`.
-2. Бот ответит `Chat ID: ...` — прислать этот номер сюда.
-
-Токен уже добавлен в секреты, вебхук настроен.
+`@nexsus_sitebot` подключён, вебхук работает, доступ владельцу `1912263952` разрешён. Можно начинать с `/help` или `/add`.
 
 ## Сделано
 
@@ -48,17 +45,18 @@
 - [x] Cloudflare MCP авторизован; доступно 3053 инструмента.
 - [x] Создан Telegram-бот `@nexsus_sitebot`; `TELEGRAM_BOT_TOKEN` добавлен в секреты.
 - [x] Вебхук установлен: `https://nexus-ops.muay-tai.workers.dev/telegram/webhook`, `pending=0`.
+- [x] `TELEGRAM_CHAT_ID` = `1912263952` добавлен; `getChat` подтвердил приватный чат `@Muaytaika`.
+- [x] Вебхук проверен вручную: POST с секретом → `200 {"ok":true}`; тестовое сообщение доставлено (message_id 6).
 
 ## Чего не хватает
 
-- [ ] `TELEGRAM_CHAT_ID` не задан — бот пока только показывает chat id при первом сообщении.
 - [ ] Опционально: `PAGESPEED_API_KEY`, CLI `cf`.
 
 ## Дальше по шагам
 
 1. [x] Создать бота у `@BotFather` и добавить `TELEGRAM_BOT_TOKEN` в секреты (бот `@nexsus_sitebot`).
-2. [ ] Открыть бота и отправить `/start`. Он ответит `Chat ID: ...`. Передать номер агенту — он добавит секрет `TELEGRAM_CHAT_ID`.
-3. [ ] Прогнать production-сценарий: `/add`, `/audit`, `/draft`, `/approve`, `/sent`, `/reply`, `/stop`.
+2. [x] Открыть бота и отправить `/start`; `TELEGRAM_CHAT_ID` добавлен.
+3. [ ] Прогнать production-сценарий на реальном лиде: `/add`, `/audit`, `/draft`, `/approve`, `/sent`, `/reply`, `/stop`.
 4. [ ] Опционально включить PageSpeed:
    ```powershell
    npx wrangler secret put PAGESPEED_API_KEY
