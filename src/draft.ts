@@ -21,6 +21,71 @@ const NICHES: Record<string, { name: string; label: string; benefit: string }> =
   },
 };
 
+const CLIENT_WORDING: Record<string, { title: string; evidence: string }> = {
+  no_viewport: {
+    title: "Сайт неудобно открывать с телефона",
+    evidence:
+      "На телефоне он показывается как уменьшенная копия компьютерной версии — приходится увеличивать и искать нужное. Часть клиентов уходит, не долистав до телефона.",
+  },
+  phone_only: {
+    title: "Заявку можно оставить только по звонку",
+    evidence:
+      "На сайте нет формы и Telegram. Если администратор не успел ответить, клиент уходит туда, где можно записаться онлайн.",
+  },
+  no_https: {
+    title: "Браузер предупреждает, что сайт не защищён",
+    evidence:
+      "Сайт открывается по HTTP без перехода на HTTPS. У части клиентов это вызывает недоверие, особенно когда нужно оставить телефон.",
+  },
+  no_contact_path: {
+    title: "На сайте не оставить заявку",
+    evidence: "Нет ни формы, ни телефона, ни Telegram — клиенту просто некуда обратиться.",
+  },
+  no_title: {
+    title: "Сайт плохо выглядит в поиске",
+    evidence:
+      "У страницы нет заголовка — в результатах поиска и во вкладке браузера непонятно, что это за компания.",
+  },
+  no_description: {
+    title: "В поиске нет описания компании",
+    evidence: "Поисковик сам придумывает описание — часто неточное, и клиент проходит мимо.",
+  },
+  slow_pagespeed: {
+    title: "Сайт медленно грузится на телефоне",
+    evidence:
+      "Скорость ниже нормы: клиенты закрывают страницу, не дождавшись загрузки, особенно на мобильном интернете.",
+  },
+  slow_lcp: {
+    title: "Основной контент появляется с задержкой",
+    evidence: "Страница долго остаётся пустой — часть клиентов успевает уйти к конкуренту.",
+  },
+  heavy_page: {
+    title: "Сайт тяжёлый для мобильного интернета",
+    evidence: "Страница весит больше 1,5 МБ — на слабом мобильном интернете она грузится долго.",
+  },
+  slow_response: {
+    title: "Сайт долго отвечает",
+    evidence: "Страница загружается дольше 3 секунд — часть клиентов закрывает её, не дождавшись.",
+  },
+  site_unreachable: {
+    title: "Сайт не открывается",
+    evidence: "Страница недоступна — клиент не может посмотреть услуги и связаться с вами.",
+  },
+  http_error: {
+    title: "Сайт отвечает ошибкой",
+    evidence: "Главная страница возвращает ошибку — часть клиентов уходит, не увидев предложение.",
+  },
+  no_site: {
+    title: "Нет сайта",
+    evidence:
+      "Клиенты не могут посмотреть услуги и цены, а заявки идут только через звонки и соцсети — часть обращений теряется.",
+  },
+};
+
+function clientProblem(problem: AuditProblem): { title: string; evidence: string } {
+  return CLIENT_WORDING[problem.code] || { title: problem.title, evidence: problem.evidence };
+}
+
 export function nicheInfo(niche?: string): { name: string; label: string; benefit: string } {
   return NICHES[niche || ""] || {
     name: "малый бизнес",
@@ -36,7 +101,7 @@ export function buildFirstMessage(
 ): string {
   const info = nicheInfo(lead.niche || env.NICHE);
   const sender = env.SENDER_NAME || "разработчик NEXUS";
-  const top = problems.slice(0, 2);
+  const top = problems.slice(0, 2).map(clientProblem);
   const greeting = lead.owner_name ? `Здравствуйте, ${lead.owner_name}!` : "Здравствуйте!";
 
   const lines: string[] = [greeting, ""];
