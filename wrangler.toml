@@ -6,7 +6,7 @@ workers_dev = true
 [[d1_databases]]
 binding = "DB"
 database_name = "nexus-ops"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "f25d16b1-3491-4b92-a590-44646a6006ed"
 
 [triggers]
 crons = ["*/15 * * * *", "0 6 * * *"]
