@@ -23,6 +23,49 @@ interface CreateLeadBody {
   notes?: string | null;
 }
 
+const ROOT_HTML = `<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NEXUS Ops — служебная панель</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(1200px 600px at 20% 0%,#211a4d 0%,#0b0a18 55%,#07070f 100%);color:#f4f2ff;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+main{width:min(760px,calc(100% - 32px));padding:48px 0}
+.brand{display:flex;align-items:center;gap:12px;font-weight:800;letter-spacing:.14em;font-size:14px;color:#cfc8ff}
+.logo{width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,#6d5dfc,#b44cff);display:grid;place-items:center;font-size:20px;box-shadow:0 0 40px rgba(140,90,255,.45)}
+h1{font-size:clamp(34px,6vw,56px);line-height:1.02;margin:28px 0 14px;letter-spacing:-.03em}
+.grad{background:linear-gradient(90deg,#8f7bff,#d36bff 60%,#ff8ad4);-webkit-background-clip:text;background-clip:text;color:transparent}
+p{color:#b9b4d6;line-height:1.6;font-size:16px;max-width:62ch}
+.status{display:inline-flex;align-items:center;gap:8px;margin-top:22px;padding:8px 12px;border:1px solid rgba(120,255,190,.25);border-radius:999px;background:rgba(40,255,170,.07);color:#8fffd0;font-size:13px;font-weight:600}
+.dot{width:8px;height:8px;border-radius:50%;background:#48ffb0;box-shadow:0 0 12px #48ffb0}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin-top:34px}
+a.card{display:block;padding:18px;border:1px solid rgba(255,255,255,.09);border-radius:16px;background:rgba(255,255,255,.035);text-decoration:none;color:#f4f2ff;transition:.2s}
+a.card:hover{border-color:rgba(160,120,255,.5);background:rgba(160,120,255,.08);transform:translateY(-2px)}
+.card b{display:block;font-size:15px;margin-bottom:6px}
+.card span{color:#a7a1c4;font-size:13px;line-height:1.5}
+.foot{margin-top:30px;color:#6f6a8c;font-size:12px;line-height:1.6}
+code{background:rgba(255,255,255,.07);padding:2px 6px;border-radius:6px;color:#cfc8ff}
+</style>
+</head>
+<body>
+<main>
+<div class="brand"><div class="logo">N</div>NEXUS OPS</div>
+<h1>Служебная панель<br><span class="grad">работает.</span></h1>
+<p>Это backend NEXUS Ops: вебхук Telegram, база лидов, аудит сайтов и API. Рекламный сайт — отдельно. Управление продажами идёт в Telegram-боте.</p>
+<div class="status"><span class="dot"></span> online · v0.1.0</div>
+<div class="cards">
+<a class="card" href="https://t.me/nexsus_sitebot"><b>Telegram-бот →</b><span>@nexsus_sitebot · команды, лиды, черновики</span></a>
+<a class="card" href="/health"><b>Health check →</b><span>JSON-статус Worker и время сервера</span></a>
+<a class="card" href="https://nexus-site-4m1.pages.dev"><b>Рекламный сайт →</b><span>nexus-site-4m1.pages.dev</span></a>
+</div>
+<div class="foot">API: <code>/api/leads</code> · <code>/api/stats</code> — только с <code>Authorization: Bearer &lt;ADMIN_TOKEN&gt;</code>.<br>Корень сайта — не дашборд. Если видишь эту страницу, Worker жив.</div>
+</main>
+</body>
+</html>`;
+
 function isAdmin(request: Request, env: Env): boolean {
   return safeEqual(bearerToken(request), env.ADMIN_TOKEN || "");
 }
@@ -123,6 +166,15 @@ export default {
       const url = new URL(request.url);
       const path = url.pathname.replace(/\/+$/, "") || "/";
       const segments = path.split("/").filter(Boolean);
+
+      if ((path === "/" || path === "/index.html") && request.method === "GET") {
+        return new Response(ROOT_HTML, {
+          headers: {
+            "content-type": "text/html; charset=utf-8",
+            "cache-control": "no-store",
+          },
+        });
+      }
 
       if (path === "/health") {
         return json({ ok: true, service: "nexus-ops", version: "0.1.0", time: nowIso() });
