@@ -64,9 +64,10 @@ export interface CreateLeadInput {
 }
 
 export async function createLead(env: Env, input: CreateLeadInput): Promise<number> {
+  const now = nowIso();
   const result = await env.DB.prepare(
-    `INSERT INTO leads (company, site, niche, city, source, channel, handle, owner_name, notes, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'new')`,
+    `INSERT INTO leads (company, site, niche, city, source, channel, handle, owner_name, notes, status, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?)`,
   )
     .bind(
       input.company.trim(),
@@ -78,9 +79,45 @@ export async function createLead(env: Env, input: CreateLeadInput): Promise<numb
       input.handle?.trim() || null,
       input.owner_name?.trim() || null,
       input.notes?.trim() || null,
+      now,
     )
     .run();
   return Number(result.meta.last_row_id ?? 0);
+}
+
+export async function findDuplicateLead(
+  env: Env,
+  site: string | null,
+  channel: string,
+  handle: string | null,
+): Promise<Lead | null> {
+  if (site) {
+    const host = site.replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/\/.*$/, "").toLowerCase();
+    if (host) {
+      const bySite = await env.DB.prepare(
+        `SELECT * FROM leads
+         WHERE site IS NOT NULL
+           AND LOWER(REPLACE(REPLACE(REPLACE(site, 'https://', ''), 'http://', ''), 'www.', '')) LIKE ?
+         ORDER BY id DESC LIMIT 1`,
+      )
+        .bind(`${host}%`)
+        .first<Lead>();
+      if (bySite) return bySite;
+    }
+  }
+  if (handle) {
+    const byHandle = await env.DB.prepare(
+      `SELECT * FROM leads
+       WHERE channel = ?
+         AND handle IS NOT NULL
+         AND LOWER(REPLACE(handle, '@', '')) = LOWER(REPLACE(?, '@', ''))
+       ORDER BY id DESC LIMIT 1`,
+    )
+      .bind(channel, handle)
+      .first<Lead>();
+    if (byHandle) return byHandle;
+  }
+  return null;
 }
 
 export async function getLead(env: Env, id: number): Promise<Lead | null> {
@@ -97,11 +134,18 @@ export async function getLatestDraftableLead(env: Env): Promise<Lead | null> {
      JOIN audits a ON a.id = (
        SELECT id FROM audits WHERE lead_id = l.id ORDER BY id DESC LIMIT 1
      )
-     WHERE l.status IN ('new', 'audited', 'drafted')
-       AND a.problems_json != '[]'
-     ORDER BY l.id DESC
+     WHERE (
+       (l.status IN ('new', 'audited') AND a.problems_json != '[]')
+       OR (l.status = 'contacted' AND l.next_action_at IS NOT NULL AND l.next_action_at <= ?)
+     )
+     AND NOT EXISTS (
+       SELECT 1 FROM messages m WHERE m.lead_id = l.id AND m.status = 'draft'
+     )
+     ORDER BY l.score DESC, l.id DESC
      LIMIT 1`,
-  ).first<Lead>();
+  )
+    .bind(nowIso())
+    .first<Lead>();
 }
 
 export async function listLeads(env: Env, status: string | null, limit = 10): Promise<Lead[]> {
@@ -148,15 +192,39 @@ export async function bumpTouch(env: Env, id: number): Promise<number> {
   return row?.touch_count ?? 0;
 }
 
-export async function saveAudit(
+export async function saveAuditResult(
   env: Env,
   leadId: number,
   facts: unknown,
   problems: unknown,
+  score: number,
+  status: LeadStatus,
+  updatedSite: string | null,
+  problemCodes: string[],
 ): Promise<void> {
-  await env.DB.prepare("INSERT INTO audits (lead_id, facts_json, problems_json) VALUES (?, ?, ?)")
-    .bind(leadId, JSON.stringify(facts), JSON.stringify(problems))
-    .run();
+  const now = nowIso();
+  const statements: D1PreparedStatement[] = [
+    env.DB.prepare("INSERT INTO audits (lead_id, facts_json, problems_json) VALUES (?, ?, ?)").bind(
+      leadId,
+      JSON.stringify(facts),
+      JSON.stringify(problems),
+    ),
+    updatedSite
+      ? env.DB.prepare(
+          "UPDATE leads SET score = ?, status = ?, site = ?, updated_at = ? WHERE id = ?",
+        ).bind(score, status, updatedSite, now, leadId)
+      : env.DB.prepare("UPDATE leads SET score = ?, status = ?, updated_at = ? WHERE id = ?").bind(
+          score,
+          status,
+          now,
+          leadId,
+        ),
+    env.DB.prepare("INSERT INTO events (lead_id, type, payload) VALUES (?, 'audit_completed', ?)").bind(
+      leadId,
+      JSON.stringify({ score, problems: problemCodes }),
+    ),
+  ];
+  await env.DB.batch(statements);
 }
 
 export async function getLatestAudit(env: Env, leadId: number): Promise<AuditRecord | null> {
@@ -177,6 +245,54 @@ export async function addMessage(
     .bind(leadId, kind, body)
     .run();
   return Number(result.meta.last_row_id ?? 0);
+}
+
+export async function saveDraftAndMarkLead(
+  env: Env,
+  leadId: number,
+  kind: string,
+  body: string,
+  touch: number,
+  source: "template" | "ai",
+): Promise<number> {
+  const messageId = await addMessage(env, leadId, kind, body);
+  await env.DB.batch([
+    env.DB.prepare("UPDATE leads SET status = 'drafted', updated_at = ? WHERE id = ?").bind(nowIso(), leadId),
+    env.DB.prepare("INSERT INTO events (lead_id, type, payload) VALUES (?, 'draft_created', ?)").bind(
+      leadId,
+      JSON.stringify({ messageId, touch, source }),
+    ),
+  ]);
+  return messageId;
+}
+
+export async function suppressLead(env: Env, leadId: number, handle: string): Promise<void> {
+  await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE leads SET status = 'suppressed', next_action_at = NULL, updated_at = ? WHERE id = ?",
+    ).bind(nowIso(), leadId),
+    env.DB.prepare("INSERT INTO events (lead_id, type, payload) VALUES (?, 'draft_blocked_suppressed', ?)").bind(
+      leadId,
+      JSON.stringify({ handle }),
+    ),
+  ]);
+}
+
+export async function updateLeadContact(
+  env: Env,
+  leadId: number,
+  channel: string,
+  handle: string,
+): Promise<void> {
+  await env.DB.prepare("UPDATE leads SET channel = ?, handle = ?, updated_at = ? WHERE id = ?")
+    .bind(channel, handle, nowIso(), leadId)
+    .run();
+}
+
+export async function updateLeadNotes(env: Env, leadId: number, notes: string): Promise<void> {
+  await env.DB.prepare("UPDATE leads SET notes = ?, updated_at = ? WHERE id = ?")
+    .bind(notes, nowIso(), leadId)
+    .run();
 }
 
 export async function getLatestDraft(env: Env, leadId: number): Promise<MessageRecord | null> {

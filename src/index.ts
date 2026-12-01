@@ -1,13 +1,13 @@
-import type { AuditProblem } from "./audit";
 import { runLeadAudit } from "./audit-service";
 import * as db from "./db";
-import { buildDraft } from "./draft";
+import { createLeadDraft } from "./draft-service";
 import type { Env } from "./env";
 import { bearerToken, json, normalizeUrl, nowIso, readJson, safeEqual, unauthorized } from "./http";
 import {
   handleUpdate,
   sendDigest,
   sendFollowUpReminders,
+  sendMessage,
   type TgUpdate,
 } from "./telegram";
 
@@ -70,15 +70,6 @@ function isAdmin(request: Request, env: Env): boolean {
   return safeEqual(bearerToken(request), env.ADMIN_TOKEN || "");
 }
 
-function parseProblems(jsonText: string): AuditProblem[] {
-  try {
-    const parsed: unknown = JSON.parse(jsonText);
-    return Array.isArray(parsed) ? (parsed as AuditProblem[]) : [];
-  } catch {
-    return [];
-  }
-}
-
 async function handleApi(
   request: Request,
   env: Env,
@@ -101,13 +92,19 @@ async function handleApi(
       if (!body?.company?.trim() || !body.source?.trim()) {
         return json({ ok: false, error: "company and source are required" }, 400);
       }
+      const site = normalizeUrl(body.site);
+      const channel = body.channel || "telegram";
+      const dup = await db.findDuplicateLead(env, site, channel, body.handle || null);
+      if (dup) {
+        return json({ ok: false, error: "duplicate lead", existingId: dup.id }, 409);
+      }
       const id = await db.createLead(env, {
         company: body.company,
-        site: normalizeUrl(body.site),
+        site,
         source: body.source,
         niche: body.niche,
         city: body.city,
-        channel: body.channel,
+        channel,
         handle: body.handle,
         owner_name: body.owner_name,
         notes: body.notes,
@@ -139,15 +136,17 @@ async function handleApi(
     if (segments.length === 4 && segments[3] === "draft" && method === "POST") {
       const lead = await db.getLead(env, id);
       if (!lead) return json({ ok: false, error: "not found" }, 404);
-      const audit = await db.getLatestAudit(env, id);
-      if (!audit) return json({ ok: false, error: "audit required" }, 409);
-      const problems = parseProblems(audit.problems_json);
-      if (problems.length === 0) return json({ ok: false, error: "no problems found" }, 409);
-      const result = await buildDraft(env, lead, problems);
-      const messageId = await db.addMessage(env, id, "first", result.body);
-      await db.setLeadStatus(env, id, "drafted");
-      await db.logEvent(env, id, "draft_created", { messageId, source: result.source });
-      return json({ ok: true, leadId: id, messageId, ...result });
+      const result = await createLeadDraft(env, lead);
+      if (!result.ok) {
+        const errorMap: Record<typeof result.reason, string> = {
+          inactive_status: "lead is suppressed or lost",
+          suppressed: "handle is in stop-list",
+          audit_required: "audit required",
+          no_problems: "no problems found",
+        };
+        return json({ ok: false, error: errorMap[result.reason] }, 409);
+      }
+      return json({ ...result, leadId: id });
     }
 
     return json({ ok: false, error: "not found" }, 404);
@@ -187,7 +186,17 @@ export default {
         if (!safeEqual(secret, env.TELEGRAM_WEBHOOK_SECRET || "")) return unauthorized();
         const update = await readJson<TgUpdate>(request);
         if (!update) return json({ ok: false, error: "bad update" }, 400);
-        ctx.waitUntil(handleUpdate(env, update));
+        ctx.waitUntil(
+          handleUpdate(env, update).catch(async (error) => {
+            console.error(
+              "telegram_update_failed",
+              error instanceof Error ? error.stack : String(error),
+            );
+            if (env.TELEGRAM_CHAT_ID) {
+              await sendMessage(env, env.TELEGRAM_CHAT_ID, "Ошибка обработки команды. Подробности в логах Worker.");
+            }
+          }),
+        );
         return json({ ok: true });
       }
 

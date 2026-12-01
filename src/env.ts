@@ -10,5 +10,4 @@ export interface Env {
   AI_MODEL?: string;
   NICHE?: string;
   SENDER_NAME?: string;
-  DIGEST_HOUR_UTC?: string;
 }

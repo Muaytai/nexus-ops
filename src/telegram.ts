@@ -1,7 +1,7 @@
-import type { AuditProblem } from "./audit";
+import { type AuditProblem, parseProblems } from "./audit";
 import { runLeadAudit } from "./audit-service";
 import * as db from "./db";
-import { buildDraft, buildFollowUp } from "./draft";
+import { createLeadDraft } from "./draft-service";
 import type { Env } from "./env";
 import { addDaysIso, normalizeUrl, truncate } from "./http";
 
@@ -77,15 +77,6 @@ function isOwner(env: Env, chatId: number | string): boolean {
   return String(chatId) === String(env.TELEGRAM_CHAT_ID);
 }
 
-function parseProblems(json: string): AuditProblem[] {
-  try {
-    const parsed: unknown = JSON.parse(json);
-    return Array.isArray(parsed) ? (parsed as AuditProblem[]) : [];
-  } catch {
-    return [];
-  }
-}
-
 function formatProblems(problems: AuditProblem[]): string {
   if (problems.length === 0) return "Явных проблем не найдено.";
   return problems
@@ -107,7 +98,7 @@ function formatDate(iso: string | null): string {
   }
 }
 
-function classifyReply(text: string): "stop" | "no" | "later" | "interested" | "unknown" {
+export function classifyReply(text: string): "stop" | "no" | "later" | "interested" | "unknown" {
   const value = text.toLowerCase();
   if (/(стоп|отпис|не пиши|не беспокой|убери|удали)/.test(value)) return "stop";
   if (/(не интерес|не нужно|не надо|нет,? спасибо|^нет[.!]?$)/.test(value)) return "no";
@@ -118,13 +109,41 @@ function classifyReply(text: string): "stop" | "no" | "later" | "interested" | "
   return "unknown";
 }
 
+export function detectChannel(contact: string | null | undefined, explicit?: string): {
+  channel: string;
+  handle: string | null;
+} {
+  if (!contact) return { channel: explicit || "telegram", handle: null };
+  const raw = contact.trim();
+  if (!raw) return { channel: explicit || "telegram", handle: null };
+
+  const prefixMatch = raw.match(/^(telegram|tg|vk|viber|whatsapp|wa|instagram|ig|email|phone):(.+)$/i);
+  if (prefixMatch) {
+    const map: Record<string, string> = {
+      tg: "telegram",
+      wa: "whatsapp",
+      ig: "instagram",
+    };
+    const key = prefixMatch[1].toLowerCase();
+    return { channel: map[key] || key, handle: prefixMatch[2].trim() };
+  }
+
+  if (explicit) return { channel: explicit.toLowerCase(), handle: raw };
+  if (/vk\.com\//i.test(raw)) return { channel: "vk", handle: raw };
+  if (/instagram\.com\//i.test(raw)) return { channel: "instagram", handle: raw };
+  if (/wa\.me\/|whatsapp/i.test(raw)) return { channel: "whatsapp", handle: raw };
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)) return { channel: "email", handle: raw };
+  if (/^\+?\d[\d\s\-()]{6,}$/.test(raw)) return { channel: "viber", handle: raw };
+  return { channel: "telegram", handle: raw };
+}
+
 function usage(): string {
   return [
     "NEXUS Ops — движок продаж.",
     "",
     "Добавить лид:",
-    "/add Компания | сайт | источник | имя | @telegram",
-    "Пример: /add АвтоПлюс | autoplus.by | 2gis | Иван | @autoplus",
+    "/add Компания | сайт | источник | имя | контакт",
+    "Пример: /add АвтоПлюс | autoplus.by | 2gis | Иван | vk.com/autoplus",
     "",
     "Работа с лидом:",
     "/list [статус] — последние лиды",
@@ -134,9 +153,11 @@ function usage(): string {
     "/approve 12 — одобрить",
     "/sent 12 — отметить отправленным",
     "/reply 12 текст — записать ответ",
+    "/contact 12 [канал] контакт — обновить канал/контакт",
+    "/note 12 текст — обновить заметку",
     "",
     "Служебное:",
-    "/stop @handle — в стоп-лист",
+    "/stop [канал] контакт — в стоп-лист",
     "/stats — статусы",
     "/digest — сводка",
   ].join("\n");
@@ -145,19 +166,31 @@ function usage(): string {
 async function addLeadCommand(env: Env, chatId: number, args: string): Promise<void> {
   const parts = args.split("|").map((part) => part.trim());
   if (parts.length < 3 || !parts[0]) {
-    await sendMessage(env, chatId, "Формат: /add Компания | сайт | источник | имя | @telegram");
+    await sendMessage(env, chatId, "Формат: /add Компания | сайт | источник | имя | контакт");
     return;
   }
-  const [company, siteRaw, source, owner, handle] = parts;
+  const [company, siteRaw, source, owner, contactRaw] = parts;
+  const site = normalizeUrl(siteRaw);
+  const { channel, handle } = detectChannel(contactRaw);
+  const dup = await db.findDuplicateLead(env, site, channel, handle);
+  if (dup) {
+    await sendMessage(
+      env,
+      chatId,
+      `Похожий лид уже есть: #${dup.id} ${dup.company} (${dup.status}).\nКарточка: /lead ${dup.id}`,
+    );
+    return;
+  }
   const id = await db.createLead(env, {
     company,
-    site: normalizeUrl(siteRaw),
+    site,
     source,
+    channel,
     owner_name: owner || null,
-    handle: handle || null,
+    handle,
   });
-  await db.logEvent(env, id, "lead_created", { source });
-  await sendMessage(env, chatId, `Добавлен #${id}: ${company}\nДальше: /audit ${id}`);
+  await db.logEvent(env, id, "lead_created", { source, channel });
+  await sendMessage(env, chatId, `Добавлен #${id}: ${company} (${channel})\nДальше: /audit ${id}`);
 }
 
 async function listCommand(env: Env, chatId: number, args: string): Promise<void> {
@@ -179,7 +212,7 @@ type LeadLookup =
   | { kind: "explicit"; id: number; lead: db.Lead | null }
   | { kind: "invalid"; lead: null };
 
-function parseLeadId(args: string): number | null {
+export function parseLeadId(args: string): number | null {
   const trimmed = args.trim();
   if (!/^\d+$/.test(trimmed)) return null;
   const id = Number.parseInt(trimmed, 10);
@@ -260,10 +293,60 @@ async function auditCommand(env: Env, chatId: number, args: string): Promise<voi
   ];
   if (result.problems.length > 0) {
     lines.push("", `Черновик: /draft ${id}`);
-  } else {
-    lines.push("", "Черновик не готовлю — нечего предлагать.");
+    await sendMessage(env, chatId, lines.join("\n"), {
+      inline_keyboard: [
+        [
+          { text: "📝 Черновик", callback_data: `draft:${id}` },
+          { text: "🗑 В отказ", callback_data: `lost:${id}` },
+        ],
+      ],
+    });
+    return;
   }
+  lines.push("", "Черновик не готовлю — нечего предлагать.");
   await sendMessage(env, chatId, lines.join("\n"));
+}
+
+async function sendDraftForLead(env: Env, chatId: number, lead: db.Lead): Promise<void> {
+  const id = lead.id;
+  const result = await createLeadDraft(env, lead);
+  if (!result.ok) {
+    if (result.reason === "inactive_status") {
+      await sendMessage(env, chatId, `#${id} в статусе «${result.status}». Новые сообщения не готовлю.`);
+      return;
+    }
+    if (result.reason === "suppressed") {
+      await sendMessage(env, chatId, `#${id} в стоп-листе (${result.handle}). Новые сообщения не готовлю.`);
+      return;
+    }
+    if (result.reason === "audit_required") {
+      await sendMessage(env, chatId, `Сначала аудит: /audit ${id}`);
+      return;
+    }
+    await sendMessage(
+      env,
+      chatId,
+      `#${id} ${lead.company}\nАудит не нашёл явных проблем. Черновик не готовлю — нечего предлагать.`,
+    );
+    return;
+  }
+
+  const keyboard: InlineKeyboard = {
+    inline_keyboard: [
+      [
+        { text: "✅ Одобрить", callback_data: `approve:${id}` },
+        { text: "🔄 Ещё вариант", callback_data: `regen:${id}` },
+        { text: "❌ Пропустить", callback_data: `skip:${id}` },
+      ],
+    ],
+  };
+
+  await sendMessage(
+    env,
+    chatId,
+    `#${id} ${lead.company}\nКанал: ${lead.channel}${lead.handle ? ` · ${lead.handle}` : ""}\nКасание ${result.touch} · ${result.source}\n\n${result.body}`,
+    keyboard,
+  );
 }
 
 async function draftCommand(env: Env, chatId: number, args: string): Promise<void> {
@@ -281,63 +364,23 @@ async function draftCommand(env: Env, chatId: number, args: string): Promise<voi
     );
     return;
   }
-  const lead = lookup.lead;
-  const id = lead.id;
+  await sendDraftForLead(env, chatId, lookup.lead);
+}
+
+async function approveLeadById(
+  env: Env,
+  id: number,
+): Promise<{ ok: true; lead: db.Lead } | { ok: false; message: string }> {
+  const lead = await db.getLead(env, id);
+  if (!lead) return { ok: false, message: `Лид #${id} не найден. /list` };
   if (lead.status === "suppressed" || lead.status === "lost") {
-    await sendMessage(env, chatId, `#${id} в статусе «${lead.status}». Новые сообщения не готовлю.`);
-    return;
+    return { ok: false, message: `#${id} в статусе «${lead.status}». Черновик не одобряю.` };
   }
-  if (lead.handle && (await db.isSuppressed(env, lead.channel, lead.handle))) {
-    await db.setLeadStatus(env, id, "suppressed");
-    await db.setNextAction(env, id, null);
-    await db.logEvent(env, id, "draft_blocked_suppressed", { handle: lead.handle });
-    await sendMessage(env, chatId, `#${id} в стоп-листе (${lead.handle}). Новые сообщения не готовлю.`);
-    return;
-  }
-  const audit = await db.getLatestAudit(env, id);
-  if (!audit) {
-    await sendMessage(env, chatId, `Сначала аудит: /audit ${id}`);
-    return;
-  }
-  const problems = parseProblems(audit.problems_json);
-  if (problems.length === 0 && lead.touch_count === 0) {
-    await sendMessage(
-      env,
-      chatId,
-      `#${id} ${lead.company}\nАудит не нашёл явных проблем. Черновик не готовлю — нечего предлагать.`,
-    );
-    return;
-  }
-  const touch = lead.touch_count + 1;
-  const result =
-    lead.touch_count === 0
-      ? await buildDraft(env, lead, problems)
-      : { body: buildFollowUp(touch, lead, env), source: "template" as const };
-
-  const messageId = await db.addMessage(
-    env,
-    id,
-    touch === 1 ? "first" : `followup_${touch - 1}`,
-    result.body,
-  );
-  await db.setLeadStatus(env, id, "drafted");
-  await db.logEvent(env, id, "draft_created", { messageId, touch, source: result.source });
-
-  const keyboard: InlineKeyboard = {
-    inline_keyboard: [
-      [
-        { text: "✅ Одобрить", callback_data: `approve:${id}` },
-        { text: "❌ Пропустить", callback_data: `skip:${id}` },
-      ],
-    ],
-  };
-
-  await sendMessage(
-    env,
-    chatId,
-    `#${id} ${lead.company}\nКанал: ${lead.channel}${lead.handle ? ` · ${lead.handle}` : ""}\nКасание ${touch} · ${result.source}\n\n${result.body}`,
-    keyboard,
-  );
+  const draft = await db.getLatestDraft(env, id);
+  if (!draft) return { ok: false, message: `Нет черновика. /draft ${id}` };
+  await db.markDraftApproved(env, draft.id);
+  await db.setLeadStatus(env, id, "approved");
+  return { ok: true, lead };
 }
 
 async function approveCommand(env: Env, chatId: number, args: string): Promise<void> {
@@ -346,27 +389,45 @@ async function approveCommand(env: Env, chatId: number, args: string): Promise<v
     await sendMessage(env, chatId, "Укажи ID: /approve 1");
     return;
   }
-  const lead = await db.getLead(env, id);
-  if (!lead) {
-    await sendMessage(env, chatId, `Лид #${id} не найден. /list`);
+  const res = await approveLeadById(env, id);
+  if (!res.ok) {
+    await sendMessage(env, chatId, res.message);
     return;
   }
-  if (lead.status === "suppressed" || lead.status === "lost") {
-    await sendMessage(env, chatId, `#${id} в статусе «${lead.status}». Черновик не одобряю.`);
-    return;
-  }
-  const draft = await db.getLatestDraft(env, id);
-  if (!draft) {
-    await sendMessage(env, chatId, "Нет черновика. /draft id");
-    return;
-  }
-  await db.markDraftApproved(env, draft.id);
-  await db.setLeadStatus(env, id, "approved");
+  const { lead } = res;
   await sendMessage(
     env,
     chatId,
     `#${id} одобрен. Отправь вручную (${lead.channel}${lead.handle ? `: ${lead.handle}` : ""}) и напиши /sent ${id}.`,
+    {
+      inline_keyboard: [[{ text: "✉️ Отправлено", callback_data: `sent:${id}` }]],
+    },
   );
+}
+
+async function markLeadSentById(env: Env, id: number): Promise<string> {
+  const lead = await db.getLead(env, id);
+  if (!lead) return `Лид #${id} не найден. /list`;
+  const message = await db.getLatestMessage(env, id);
+  if (!message) return `Нет сообщения. /draft ${id}`;
+  if (message.status === "sent") {
+    return `#${id} уже отмечен отправленным. Повторно касание не засчитываю.`;
+  }
+  if (message.status === "skipped") {
+    return `#${id}: последний черновик пропущен. Сделай новый: /draft ${id}`;
+  }
+  const marked = await db.markDraftSent(env, message.id);
+  if (!marked) {
+    return `#${id} уже отмечен отправленным. Повторно касание не засчитываю.`;
+  }
+  const touch = await db.bumpTouch(env, id);
+  const next = db.nextFollowUpDate(touch);
+  await db.setNextAction(env, id, next);
+  await db.setLeadStatus(env, id, "contacted");
+  await db.logEvent(env, id, "message_sent", { messageId: message.id, touch });
+  return `#${id} отмечено отправленным (касание ${touch}).\n${
+    next ? `Напоминание: ${formatDate(next)}` : "Цикл касаний завершён."
+  }`;
 }
 
 async function sentCommand(env: Env, chatId: number, args: string): Promise<void> {
@@ -375,41 +436,8 @@ async function sentCommand(env: Env, chatId: number, args: string): Promise<void
     await sendMessage(env, chatId, "Укажи ID: /sent 1");
     return;
   }
-  const lead = await db.getLead(env, id);
-  if (!lead) {
-    await sendMessage(env, chatId, `Лид #${id} не найден. /list`);
-    return;
-  }
-  const message = await db.getLatestMessage(env, id);
-  if (!message) {
-    await sendMessage(env, chatId, "Нет сообщения. /draft id");
-    return;
-  }
-  if (message.status === "sent") {
-    await sendMessage(env, chatId, `#${id} уже отмечен отправленным. Повторно касание не засчитываю.`);
-    return;
-  }
-  if (message.status === "skipped") {
-    await sendMessage(env, chatId, `#${id}: последний черновик пропущен. Сделай новый: /draft ${id}`);
-    return;
-  }
-  const marked = await db.markDraftSent(env, message.id);
-  if (!marked) {
-    await sendMessage(env, chatId, `#${id} уже отмечен отправленным. Повторно касание не засчитываю.`);
-    return;
-  }
-  const touch = await db.bumpTouch(env, id);
-  const next = db.nextFollowUpDate(touch);
-  await db.setNextAction(env, id, next);
-  await db.setLeadStatus(env, id, "contacted");
-  await db.logEvent(env, id, "message_sent", { messageId: message.id, touch });
-  await sendMessage(
-    env,
-    chatId,
-    `#${id} отмечено отправленным (касание ${touch}).\n${
-      next ? `Напоминание: ${formatDate(next)}` : "Цикл касаний завершён."
-    }`,
-  );
+  const message = await markLeadSentById(env, id);
+  await sendMessage(env, chatId, message);
 }
 
 async function replyCommand(env: Env, chatId: number, args: string): Promise<void> {
@@ -461,20 +489,71 @@ async function replyCommand(env: Env, chatId: number, args: string): Promise<voi
 }
 
 async function stopCommand(env: Env, chatId: number, args: string): Promise<void> {
-  const handle = args.trim();
-  if (!handle) {
-    await sendMessage(env, chatId, "Формат: /stop @handle");
+  const parts = args.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) {
+    await sendMessage(env, chatId, "Формат: /stop [канал] контакт");
     return;
   }
-  await db.suppress(env, "telegram", handle, "manual");
-  const affected = await db.suppressLeadsByHandle(env, "telegram", handle);
+  const { channel, handle } =
+    parts.length >= 2
+      ? detectChannel(parts.slice(1).join(" "), parts[0])
+      : detectChannel(parts[0]);
+  if (!handle) {
+    await sendMessage(env, chatId, "Формат: /stop [канал] контакт");
+    return;
+  }
+  await db.suppress(env, channel, handle, "manual");
+  const affected = await db.suppressLeadsByHandle(env, channel, handle);
   await sendMessage(
     env,
     chatId,
     affected > 0
-      ? `В стоп-листе: ${handle}\nЛидов обновлено: ${affected}`
-      : `В стоп-листе: ${handle}`,
+      ? `В стоп-листе (${channel}): ${handle}\nЛидов обновлено: ${affected}`
+      : `В стоп-листе (${channel}): ${handle}`,
   );
+}
+
+async function contactCommand(env: Env, chatId: number, args: string): Promise<void> {
+  const match = args.trim().match(/^(\d+)\s+([\s\S]+)$/);
+  if (!match) {
+    await sendMessage(env, chatId, "Формат: /contact 12 [канал] контакт");
+    return;
+  }
+  const id = Number(match[1]);
+  const lead = await db.getLead(env, id);
+  if (!lead) {
+    await sendMessage(env, chatId, `Лид #${id} не найден. /list`);
+    return;
+  }
+  const rest = match[2].trim().split(/\s+/);
+  const { channel, handle } =
+    rest.length >= 2 && /^(telegram|vk|viber|whatsapp|instagram|email|phone)$/i.test(rest[0])
+      ? detectChannel(rest.slice(1).join(" "), rest[0])
+      : detectChannel(match[2]);
+  if (!handle) {
+    await sendMessage(env, chatId, "Укажи контакт.");
+    return;
+  }
+  await db.updateLeadContact(env, id, channel, handle);
+  await db.logEvent(env, id, "contact_updated", { channel, handle });
+  await sendMessage(env, chatId, `#${id} обновлён контакт: ${channel} · ${handle}`);
+}
+
+async function noteCommand(env: Env, chatId: number, args: string): Promise<void> {
+  const match = args.trim().match(/^(\d+)\s+([\s\S]+)$/);
+  if (!match) {
+    await sendMessage(env, chatId, "Формат: /note 12 текст заметки");
+    return;
+  }
+  const id = Number(match[1]);
+  const lead = await db.getLead(env, id);
+  if (!lead) {
+    await sendMessage(env, chatId, `Лид #${id} не найден. /list`);
+    return;
+  }
+  const notes = match[2].trim();
+  await db.updateLeadNotes(env, id, notes);
+  await sendMessage(env, chatId, `#${id} заметка обновлена.`);
 }
 
 async function statsCommand(env: Env, chatId: number): Promise<void> {
@@ -524,6 +603,15 @@ export async function sendFollowUpReminders(env: Env): Promise<void> {
         `Статус: ${lead.status}, касаний: ${lead.touch_count}`,
         nextStep,
       ].join("\n"),
+      {
+        inline_keyboard: [
+          [
+            { text: "📝 Follow-up", callback_data: `draft:${lead.id}` },
+            { text: "⏳ +3 дня", callback_data: `snooze:${lead.id}` },
+            { text: "❌ Отказ", callback_data: `lost:${lead.id}` },
+          ],
+        ],
+      },
     );
     if (!sent.ok) {
       await db.logEvent(env, lead.id, "followup_reminder_failed", {
@@ -557,28 +645,43 @@ async function handleCallback(
   }
 
   if (action === "approve") {
+    const res = await approveLeadById(env, id);
+    if (!res.ok) {
+      await answerCallback(env, query.id, res.message);
+      return;
+    }
+    const { lead } = res;
+    await answerCallback(env, query.id, "Одобрено");
+    await sendMessage(
+      env,
+      chatId,
+      `#${id} одобрен. Отправь вручную (${lead.channel}${lead.handle ? `: ${lead.handle}` : ""}) и напиши /sent ${id}.`,
+      {
+        inline_keyboard: [[{ text: "✉️ Отправлено", callback_data: `sent:${id}` }]],
+      },
+    );
+    return;
+  }
+
+  if (action === "sent") {
+    const result = await markLeadSentById(env, id);
+    await answerCallback(env, query.id, "Обновлено");
+    await sendMessage(env, chatId, result);
+    return;
+  }
+
+  if (action === "draft" || action === "regen") {
     const lead = await db.getLead(env, id);
     if (!lead) {
       await answerCallback(env, query.id, "Лид не найден");
       return;
     }
-    if (lead.status === "suppressed" || lead.status === "lost") {
-      await answerCallback(env, query.id, "Лид в стоп-листе или потерян");
-      return;
+    if (action === "regen") {
+      const current = await db.getLatestDraft(env, id);
+      if (current) await db.markDraftSkipped(env, current.id);
     }
-    const draft = await db.getLatestDraft(env, id);
-    if (!draft) {
-      await answerCallback(env, query.id, "Черновик не найден");
-      return;
-    }
-    await db.markDraftApproved(env, draft.id);
-    await db.setLeadStatus(env, id, "approved");
-    await answerCallback(env, query.id, "Одобрено");
-    await sendMessage(
-    env,
-    chatId,
-    `#${id} одобрен. Отправь вручную (${lead.channel}${lead.handle ? `: ${lead.handle}` : ""}) и напиши /sent ${id}.`,
-  );
+    await answerCallback(env, query.id, action === "regen" ? "Готовлю новый вариант…" : "Готовлю черновик…");
+    await sendDraftForLead(env, chatId, lead);
     return;
   }
 
@@ -586,6 +689,20 @@ async function handleCallback(
     const draft = await db.getLatestDraft(env, id);
     if (draft) await db.markDraftSkipped(env, draft.id);
     await answerCallback(env, query.id, "Пропущено");
+    return;
+  }
+
+  if (action === "snooze") {
+    await db.setNextAction(env, id, addDaysIso(3));
+    await answerCallback(env, query.id, "Отложено на 3 дня");
+    return;
+  }
+
+  if (action === "lost") {
+    await db.setLeadStatus(env, id, "lost");
+    await db.setNextAction(env, id, null);
+    await db.logEvent(env, id, "lead_marked_lost", { via: "button" });
+    await answerCallback(env, query.id, "Переведено в отказ");
     return;
   }
 
@@ -628,6 +745,12 @@ async function handleCommand(env: Env, chatId: number, text: string): Promise<vo
       return;
     case "/stop":
       await stopCommand(env, chatId, args);
+      return;
+    case "/contact":
+      await contactCommand(env, chatId, args);
+      return;
+    case "/note":
+      await noteCommand(env, chatId, args);
       return;
     case "/stats":
       await statsCommand(env, chatId);

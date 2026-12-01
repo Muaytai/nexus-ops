@@ -13,16 +13,19 @@ export async function runLeadAudit(env: Env, lead: db.Lead): Promise<AuditRunRes
   const parked = result.problems.some((problem) => problem.code === "site_parked");
   const status = parked ? "lost" : "audited";
 
-  await db.saveAudit(env, lead.id, result.facts, result.problems);
-  await db.setLeadScore(env, lead.id, result.score);
-  await db.setLeadStatus(env, lead.id, status);
-  if (result.facts.httpsUrl && result.facts.httpsUrl !== lead.site) {
-    await db.setLeadSite(env, lead.id, result.facts.httpsUrl);
-  }
-  await db.logEvent(env, lead.id, "audit_completed", {
-    score: result.score,
-    problems: result.problems.map((problem) => problem.code),
-  });
+  const updatedSite =
+    result.facts.httpsUrl && result.facts.httpsUrl !== lead.site ? result.facts.httpsUrl : null;
+
+  await db.saveAuditResult(
+    env,
+    lead.id,
+    result.facts,
+    result.problems,
+    result.score,
+    status,
+    updatedSite,
+    result.problems.map((problem) => problem.code),
+  );
 
   return { ...result, parked, status };
 }

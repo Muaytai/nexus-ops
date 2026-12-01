@@ -14,7 +14,6 @@ crons = ["*/15 * * * *", "0 6 * * *"]
 [vars]
 NICHE = "auto-service"
 SENDER_NAME = "разработчик NEXUS"
-DIGEST_HOUR_UTC = "6"
 
 # Optional: Cloudflare Workers AI for draft generation.
 # Enable only after the base loop works without it.

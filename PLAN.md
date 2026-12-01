@@ -6,7 +6,7 @@
 
 ## Бот готов
 
-`@nexsus_sitebot` подключён, вебхук работает, доступ владельцу `1912263952` разрешён. Можно начинать с `/help` или `/add`.
+`@nexsus_sitebot` подключён, вебхук работает, доступ владельцу разрешён (`TELEGRAM_CHAT_ID` в секретах). Можно начинать с `/help` или `/add`.
 
 ## Сделано
 
@@ -31,21 +31,21 @@
 
 ### 2026-12-01 — Cloudflare production
 
-- [x] Выполнен `wrangler login` (аккаунт `muay-tai@mail.ru`).
+- [x] Выполнен `wrangler login`.
 - [x] Создана D1 `nexus-ops`, регион EEUR, id `f25d16b1-3491-4b92-a590-44646a6006ed`.
 - [x] Схема применена к remote D1: 14 запросов, 6 таблиц.
 - [x] `database_id` прописан в `wrangler.toml`.
 - [x] Worker задеплоен: https://nexus-ops.muay-tai.workers.dev
 - [x] `/health` отвечает `200`.
-- [x] Секреты `ADMIN_TOKEN` и `TELEGRAM_WEBHOOK_SECRET` созданы (значения — в `C:\Temp\opencode\nexus-ops-secrets.txt`).
+- [x] Секреты `ADMIN_TOKEN` и `TELEGRAM_WEBHOOK_SECRET` созданы.
 - [x] Проверено: `/api/leads` без токена — `401`, с токеном — `200`; вебхук без секрета — `401`.
-- [x] MCP Cloudflare добавлен в `C:\Users\Makc\.config\opencode\opencode.jsonc`; нужен вход через `/mcps`.
+- [x] MCP Cloudflare добавлен в локальный конфиг; нужен вход через `/mcps`.
 - [x] Установлены все 24 Cloudflare skills (`cloudflare/skills`): `wrangler`, `workers-*`, `durable-objects`, `cloudflare-app-bootstrap` и др.
 - [x] Просмотрен каталог `ComposioHQ/awesome-claude-skills`; установлены 4 безопасных skill без скриптов: `lead-research-assistant`, `content-research-writer`, `changelog-generator`, `competitive-ads-extractor`.
 - [x] Cloudflare MCP авторизован; доступно 3053 инструмента.
 - [x] Создан Telegram-бот `@nexsus_sitebot`; `TELEGRAM_BOT_TOKEN` добавлен в секреты.
 - [x] Вебхук установлен: `https://nexus-ops.muay-tai.workers.dev/telegram/webhook`, `pending=0`.
-- [x] `TELEGRAM_CHAT_ID` = `1912263952` добавлен; `getChat` подтвердил приватный чат `@Muaytaika`.
+- [x] `TELEGRAM_CHAT_ID` добавлен; `getChat` подтвердил приватный чат владельца.
 - [x] Вебхук проверен вручную: POST с секретом → `200 {"ok":true}`; тестовое сообщение доставлено (message_id 6).
 - [x] UX: `/lead`, `/audit`, `/draft` без ID берут последний лид; ошибки стали понятнее. Коммит `c1e9a46`.
 - [x] Аудит распознаёт парковку домена (`site_parked`) и снимает лид в `lost`. Коммит `d60b96a`.
@@ -92,6 +92,5 @@
 - Worker: https://nexus-ops.muay-tai.workers.dev
 - Health: https://nexus-ops.muay-tai.workers.dev/health
 - D1: `nexus-ops` / `f25d16b1-3491-4b92-a590-44646a6006ed`
-- Локальные секреты production: `C:\Temp\opencode\nexus-ops-secrets.txt`
 - Локальная D1 после тестов содержит 4 лида; remote D1 — 6 лидов (1 `lost`, 1 `contacted`, 1 `drafted`, 3 `audited`).
 - `.dev.vars` — только локальные тестовые значения, не production.

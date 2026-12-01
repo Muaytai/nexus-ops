@@ -28,7 +28,7 @@ AI Sales Engine v0: доводит лида до разговора. Прода�
 ## Команды бота
 
 ```text
-/add Компания | сайт | источник | имя | @telegram
+/add Компания | сайт | источник | имя | контакт
 /list [статус]
 /lead [12]
 /audit [12]
@@ -36,7 +36,9 @@ AI Sales Engine v0: доводит лида до разговора. Прода�
 /approve 12
 /sent 12
 /reply 12 текст
-/stop @handle
+/contact 12 [канал] контакт
+/note 12 текст
+/stop [канал] контакт
 /stats
 /digest
 ```

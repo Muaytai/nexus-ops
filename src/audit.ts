@@ -13,6 +13,7 @@ export interface AuditFacts {
   phones: string[];
   telegram: boolean;
   whatsapp: boolean;
+  widgets: string[];
   cms: string | null;
   bytes: number;
   loadMs: number;
@@ -32,6 +33,15 @@ export interface AuditResult {
   facts: AuditFacts;
   problems: AuditProblem[];
   score: number;
+}
+
+export function parseProblems(jsonText: string): AuditProblem[] {
+  try {
+    const parsed: unknown = JSON.parse(jsonText);
+    return Array.isArray(parsed) ? (parsed as AuditProblem[]) : [];
+  } catch {
+    return [];
+  }
 }
 
 const USER_AGENT =
@@ -76,6 +86,22 @@ function detectCms(html: string, generator: string): string | null {
   return generator || null;
 }
 
+function detectWidgets(html: string): string[] {
+  const snippet = html.slice(0, 300_000);
+  const widgets: Array<[string, RegExp]> = [
+    ["YCLIENTS", /yclients\.com|n\d+\.yclients/i],
+    ["Altegio", /alteg\.io|altegio/i],
+    ["Bitrix24", /bitrix24\.|b24-widget|cdn\.bitrix24/i],
+    ["Jivo", /jivosite\.com|jivo\.ru|code\.jivo/i],
+    ["Marquiz", /marquiz\.ru/i],
+    ["amoCRM", /amocrm\.|amoforms/i],
+    ["Envybox", /envybox\.io/i],
+    ["Calltouch", /calltouch\.ru/i],
+    ["Carrot quest", /carrotquest\.io/i],
+  ];
+  return widgets.filter(([, pattern]) => pattern.test(snippet)).map(([name]) => name);
+}
+
 async function fetchPageSpeed(
   url: string,
   apiKey?: string,
@@ -88,10 +114,13 @@ async function fetchPageSpeed(
     if (apiKey) endpoint.searchParams.set("key", apiKey);
 
     const response = await fetch(endpoint.toString(), {
-      signal: AbortSignal.timeout(25_000),
+      signal: AbortSignal.timeout(15_000),
       headers: { "user-agent": USER_AGENT },
     });
-    if (!response.ok) return { score: null, lcpMs: null };
+    if (!response.ok) {
+      console.warn("pagespeed_http_error", response.status, url);
+      return { score: null, lcpMs: null };
+    }
 
     const data = (await response.json()) as {
       lighthouseResult?: {
@@ -126,6 +155,7 @@ function emptyFacts(url: string, error: string): AuditFacts {
     phones: [],
     telegram: false,
     whatsapp: false,
+    widgets: [],
     cms: null,
     bytes: 0,
     loadMs: 0,
@@ -140,15 +170,47 @@ const FETCH_HEADERS = {
   accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 };
 
-async function loadPage(url: string): Promise<{ response: Response; html: string } | null> {
+const MAX_HTML_BYTES = 2_000_000;
+
+async function readBodyLimited(response: Response, maxBytes = MAX_HTML_BYTES): Promise<string> {
+  if (!response.body) return response.text();
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done || !value) break;
+      const remaining = maxBytes - total;
+      const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+      chunks.push(slice);
+      total += slice.byteLength;
+      if (value.byteLength > remaining) break;
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8").decode(merged);
+}
+
+async function loadPage(
+  url: string,
+): Promise<{ response: Response; html: string; loadMs: number } | null> {
+  const started = Date.now();
   try {
     const response = await fetch(url, {
       redirect: "follow",
       headers: FETCH_HEADERS,
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(10_000),
     });
-    const html = await response.text();
-    return { response, html };
+    const html = await readBodyLimited(response);
+    return { response, html, loadMs: Date.now() - started };
   } catch {
     return null;
   }
@@ -172,7 +234,6 @@ async function probeHttps(url: string): Promise<boolean> {
 }
 
 export async function auditSite(url: string, pagespeedKey?: string): Promise<AuditResult> {
-  const started = Date.now();
   let page = await loadPage(url);
 
   if (!page) {
@@ -219,7 +280,7 @@ export async function auditSite(url: string, pagespeedKey?: string): Promise<Aud
     : null;
 
   const bytes = new TextEncoder().encode(html).length;
-  const loadMs = Date.now() - started;
+  const loadMs = page.loadMs;
   const generator = firstMatch(html, [
     /<meta[^>]+name=["']generator["'][^>]*content=["']([^"']*)["']/i,
     /<meta[^>]+content=["']([^"']*)["'][^>]*name=["']generator["']/i,
@@ -247,6 +308,7 @@ export async function auditSite(url: string, pagespeedKey?: string): Promise<Aud
     phones,
     telegram: /t\.me\//i.test(html),
     whatsapp: /wa\.me\/|api\.whatsapp\.com/i.test(html),
+    widgets: detectWidgets(html),
     cms: detectCms(html, generator),
     bytes,
     loadMs,
@@ -345,18 +407,19 @@ export async function auditSite(url: string, pagespeedKey?: string): Promise<Aud
     });
   }
   const hasMessenger = facts.telegram || facts.whatsapp;
-  if (facts.forms === 0 && facts.phones.length === 0 && !hasMessenger) {
+  const hasInteractivePath = facts.forms > 0 || facts.widgets.length > 0 || hasMessenger;
+  if (!hasInteractivePath && facts.phones.length === 0) {
     problems.push({
       code: "no_contact_path",
       title: "Нет понятного способа оставить заявку",
-      evidence: "На странице не найдено ни формы, ни телефона, ни ссылки на Telegram/WhatsApp.",
+      evidence: "На странице не найдено ни формы, ни виджета записи, ни телефона, ни ссылки на Telegram/WhatsApp.",
       severity: 3,
     });
-  } else if (facts.forms === 0 && !hasMessenger && facts.phones.length > 0) {
+  } else if (!hasInteractivePath && facts.phones.length > 0) {
     problems.push({
       code: "phone_only",
       title: "Заявку можно оставить только по звонку",
-      evidence: "На сайте нет формы и ссылки на Telegram/WhatsApp — клиенту остаётся только звонить.",
+      evidence: "На сайте нет формы, виджета записи и ссылки на Telegram/WhatsApp — клиенту остаётся только звонить.",
       severity: 2,
     });
   }
