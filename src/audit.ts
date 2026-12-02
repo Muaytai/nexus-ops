@@ -13,6 +13,7 @@ export interface AuditFacts {
   phones: string[];
   telegram: boolean;
   whatsapp: boolean;
+  booking: boolean;
   widgets: string[];
   cms: string | null;
   bytes: number;
@@ -86,6 +87,17 @@ function detectCms(html: string, generator: string): string | null {
   return generator || null;
 }
 
+function detectBooking(html: string): boolean {
+  const source = html.slice(0, 300_000).toLowerCase();
+  return (
+    /онлайн[-\s]?запис|записаться онлайн|запись онлайн|забронировать онлайн|выбрать время|свободное время/.test(
+      source,
+    ) ||
+    /yclients|dikidi|beautyintown|simplybook|calendly|setmore|reservio/.test(source) ||
+    /type=["'](?:date|datetime-local)["']/.test(source)
+  );
+}
+
 function detectWidgets(html: string): string[] {
   const snippet = html.slice(0, 300_000);
   const widgets: Array<[string, RegExp]> = [
@@ -155,6 +167,7 @@ function emptyFacts(url: string, error: string): AuditFacts {
     phones: [],
     telegram: false,
     whatsapp: false,
+    booking: false,
     widgets: [],
     cms: null,
     bytes: 0,
@@ -289,6 +302,20 @@ export async function auditSite(url: string, pagespeedKey?: string): Promise<Aud
     .map((match) => decodeHtml(match[1]))
     .filter(Boolean)
     .slice(0, 3);
+  const visibleText = html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ");
+  const textPhones = Array.from(
+    visibleText.matchAll(
+      /(?:\+?375|8[\s-]?0(?:17|25|29|33|44)|\(?(?:17|25|29|33|44)\)?)[\s\-()]*\d[\d\s\-()]{6,10}/g,
+    ),
+  )
+    .map((match) => match[0].replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .slice(0, 3);
+  const allPhones = Array.from(new Set([...phones, ...textPhones])).slice(0, 3);
 
   const facts: AuditFacts = {
     url,
@@ -305,9 +332,10 @@ export async function auditSite(url: string, pagespeedKey?: string): Promise<Aud
     viewport: /<meta[^>]+name=["']viewport["']/i.test(html),
     h1: firstMatch(html, [/<h1[^>]*>([\s\S]*?)<\/h1>/i]),
     forms: (html.match(/<form\b/gi) || []).length,
-    phones,
+    phones: allPhones,
     telegram: /t\.me\//i.test(html),
     whatsapp: /wa\.me\/|api\.whatsapp\.com/i.test(html),
+    booking: detectBooking(html),
     widgets: detectWidgets(html),
     cms: detectCms(html, generator),
     bytes,
@@ -420,6 +448,15 @@ export async function auditSite(url: string, pagespeedKey?: string): Promise<Aud
       code: "phone_only",
       title: "Заявку можно оставить только по звонку",
       evidence: "На сайте нет формы, виджета записи и ссылки на Telegram/WhatsApp — клиенту остаётся только звонить.",
+      severity: 2,
+    });
+  }
+  if (hasInteractivePath && !facts.booking) {
+    problems.push({
+      code: "no_online_booking",
+      title: "Нет онлайн-записи",
+      evidence:
+        "Клиент не может сам выбрать время и записаться — только оставить заявку или позвонить. Администратор тратит время на звонки, часть клиентов уходит.",
       severity: 2,
     });
   }

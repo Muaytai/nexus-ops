@@ -136,16 +136,39 @@ export async function getLatestDraftableLead(env: Env): Promise<Lead | null> {
      )
      WHERE (
        (l.status IN ('new', 'audited') AND a.problems_json != '[]')
+       OR l.status = 'drafted'
        OR (l.status = 'contacted' AND l.next_action_at IS NOT NULL AND l.next_action_at <= ?)
      )
      AND NOT EXISTS (
-       SELECT 1 FROM messages m WHERE m.lead_id = l.id AND m.status = 'draft'
+       SELECT 1 FROM messages m WHERE m.lead_id = l.id AND m.status = 'sent'
      )
-     ORDER BY l.score DESC, l.id DESC
+     ORDER BY l.score DESC, l.id ASC
      LIMIT 1`,
   )
     .bind(nowIso())
     .first<Lead>();
+}
+
+export async function listOutreachQueue(env: Env, limit = 10): Promise<Lead[]> {
+  const rows = await env.DB.prepare(
+    `SELECT l.* FROM leads l
+     JOIN audits a ON a.id = (
+       SELECT id FROM audits WHERE lead_id = l.id ORDER BY id DESC LIMIT 1
+     )
+     WHERE a.problems_json != '[]'
+       AND (
+         l.status IN ('new', 'audited', 'drafted')
+         OR (l.status = 'contacted' AND l.next_action_at IS NOT NULL AND l.next_action_at <= ?)
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM messages m WHERE m.lead_id = l.id AND m.status = 'sent'
+       )
+     ORDER BY CASE WHEN l.status = 'contacted' THEN 0 ELSE 1 END, l.score DESC, l.id ASC
+     LIMIT ?`,
+  )
+    .bind(nowIso(), limit)
+    .all<Lead>();
+  return rows.results ?? [];
 }
 
 export async function listLeads(env: Env, status: string | null, limit = 10): Promise<Lead[]> {

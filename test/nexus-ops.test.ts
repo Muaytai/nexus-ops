@@ -169,6 +169,69 @@ describe("auditSite", () => {
     expect(result.score).toBe(0);
   });
 
+  it("flags sites without online booking even when they have a form", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("pagespeedonline")) {
+        return new Response(
+          JSON.stringify({
+            lighthouseResult: {
+              categories: { performance: { score: 0.92 } },
+              audits: { "largest-contentful-paint": { numericValue: 1800 } },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        `<html><head>
+          <title>Автосервис</title>
+          <meta name="description" content="Ремонт авто">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+        </head><body>
+          <form><input name="phone"></form>
+          <a href="tel:+375291234567">Позвонить</a>
+        </body></html>`,
+        { status: 200 },
+      );
+    });
+
+    const result = await auditSite("https://callback-service.by/");
+    expect(result.facts.booking).toBe(false);
+    expect(result.problems.some((p) => p.code === "no_online_booking")).toBe(true);
+    expect(result.score).toBe(24);
+  });
+
+  it("detects phone numbers in visible text", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("pagespeedonline")) {
+        return new Response(
+          JSON.stringify({
+            lighthouseResult: {
+              categories: { performance: { score: 0.92 } },
+              audits: { "largest-contentful-paint": { numericValue: 1800 } },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        `<html><head>
+          <title>Автосервис</title>
+          <meta name="description" content="Ремонт авто">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+        </head><body><p>Звоните: +375 (29) 137-40-00</p></body></html>`,
+        { status: 200 },
+      );
+    });
+
+    const result = await auditSite("https://text-phone.by/");
+    expect(result.facts.phones.length).toBeGreaterThan(0);
+    expect(result.problems.some((p) => p.code === "phone_only")).toBe(true);
+    expect(result.problems.some((p) => p.code === "no_contact_path")).toBe(false);
+  });
+
   it("parses problems JSON safely", () => {
     expect(parseProblems("invalid")).toEqual([]);
     expect(parseProblems('[{"code":"no_https","title":"t","evidence":"e","severity":3}]')).toHaveLength(1);

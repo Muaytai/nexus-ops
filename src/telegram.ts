@@ -21,8 +21,14 @@ export interface TgUpdate {
   };
 }
 
+interface InlineKeyboardButton {
+  text: string;
+  callback_data?: string;
+  url?: string;
+}
+
 interface InlineKeyboard {
-  inline_keyboard: Array<Array<{ text: string; callback_data: string }>>;
+  inline_keyboard: InlineKeyboardButton[][];
 }
 
 interface TgResponse {
@@ -147,6 +153,7 @@ function usage(): string {
     "",
     "Работа с лидом:",
     "/list [статус] — последние лиды",
+    "/queue — очередь на касание",
     "/lead [12] — карточка (без ID — последний)",
     "/audit [12] — проверить сайт (без ID — последний)",
     "/draft [12] — черновик (без ID — ближайший с проблемами)",
@@ -204,6 +211,27 @@ async function listCommand(env: Env, chatId: number, args: string): Promise<void
     const site = lead.site ? ` — ${lead.site}` : "";
     return `#${lead.id} ${lead.company} — ${lead.status}${site}`;
   });
+  await sendMessage(env, chatId, lines.join("\n"));
+}
+
+async function queueCommand(env: Env, chatId: number): Promise<void> {
+  const leads = await db.listOutreachQueue(env, 10);
+  if (leads.length === 0) {
+    await sendMessage(env, chatId, "Очередь пуста. Добавь лиды через /add и запусти /audit.");
+    return;
+  }
+  const lines = ["Очередь на касание:"];
+  for (const lead of leads) {
+    const message = await db.getLatestMessage(env, lead.id);
+    const draftState =
+      message?.status === "draft" || message?.status === "approved"
+        ? "черновик готов"
+        : "нужен черновик";
+    lines.push(
+      `#${lead.id} ${lead.company} — ${lead.channel}${lead.handle ? `: ${lead.handle}` : ""} — ${draftState}`,
+    );
+  }
+  lines.push("", "Открыть черновик: /draft ID");
   await sendMessage(env, chatId, lines.join("\n"));
 }
 
@@ -307,8 +335,72 @@ async function auditCommand(env: Env, chatId: number, args: string): Promise<voi
   await sendMessage(env, chatId, lines.join("\n"));
 }
 
+function contactUrl(channel: string, handle: string | null): string | null {
+  if (!handle) return null;
+  const raw = handle.trim();
+  if (!raw) return null;
+  const withBase = (base: string) =>
+    raw.startsWith("http") ? raw : `${base}${raw.replace(/^@/, "")}`;
+  if (channel === "telegram") return withBase("https://t.me/");
+  if (channel === "vk") return withBase("https://vk.com/");
+  if (channel === "instagram") return withBase("https://instagram.com/");
+  if (channel === "whatsapp") {
+    const digits = raw.replace(/\D/g, "");
+    return digits ? `https://wa.me/${digits}` : null;
+  }
+  return null;
+}
+
+function emailSubject(lead: db.Lead): string {
+  return `Идея для сайта ${lead.company}`;
+}
+
+async function sendDraftPreview(
+  env: Env,
+  chatId: number,
+  lead: db.Lead,
+  body: string,
+  touch: number,
+  note: string,
+): Promise<void> {
+  const id = lead.id;
+  const keyboardRows: InlineKeyboardButton[][] = [];
+  const link = contactUrl(lead.channel, lead.handle);
+  if (link) {
+    keyboardRows.push([{ text: `💬 Открыть ${lead.channel}`, url: link }]);
+  }
+  keyboardRows.push([
+    { text: "✅ Отправил", callback_data: `sent:${id}` },
+    { text: "🔄 Ещё вариант", callback_data: `regen:${id}` },
+    { text: "❌ Пропустить", callback_data: `skip:${id}` },
+  ]);
+  const keyboard: InlineKeyboard = { inline_keyboard: keyboardRows };
+
+  await sendMessage(
+    env,
+    chatId,
+    `#${id} ${lead.company}\nКанал: ${lead.channel}${lead.handle ? ` · ${lead.handle}` : ""}\n${
+      lead.channel === "email" ? `Тема: ${emailSubject(lead)}\n` : ""
+    }Касание ${touch} · ${note}\n\n${body}`,
+    keyboard,
+  );
+}
+
 async function sendDraftForLead(env: Env, chatId: number, lead: db.Lead): Promise<void> {
   const id = lead.id;
+  const existing = await db.getLatestMessage(env, id);
+  if (existing && (existing.status === "draft" || existing.status === "approved")) {
+    await sendDraftPreview(
+      env,
+      chatId,
+      lead,
+      existing.body,
+      lead.touch_count + 1,
+      existing.status === "approved" ? "одобрен, ждёт отправки" : "черновик уже готов",
+    );
+    return;
+  }
+
   const result = await createLeadDraft(env, lead);
   if (!result.ok) {
     if (result.reason === "inactive_status") {
@@ -331,22 +423,7 @@ async function sendDraftForLead(env: Env, chatId: number, lead: db.Lead): Promis
     return;
   }
 
-  const keyboard: InlineKeyboard = {
-    inline_keyboard: [
-      [
-        { text: "✅ Одобрить", callback_data: `approve:${id}` },
-        { text: "🔄 Ещё вариант", callback_data: `regen:${id}` },
-        { text: "❌ Пропустить", callback_data: `skip:${id}` },
-      ],
-    ],
-  };
-
-  await sendMessage(
-    env,
-    chatId,
-    `#${id} ${lead.company}\nКанал: ${lead.channel}${lead.handle ? ` · ${lead.handle}` : ""}\nКасание ${result.touch} · ${result.source}\n\n${result.body}`,
-    keyboard,
-  );
+  await sendDraftPreview(env, chatId, lead, result.body, result.touch, result.source);
 }
 
 async function draftCommand(env: Env, chatId: number, args: string): Promise<void> {
@@ -571,11 +648,19 @@ export async function sendDigest(env: Env): Promise<void> {
   if (!chatId) return;
   const counts = await db.statusCounts(env);
   const due = await db.dueFollowUps(env, 50);
+  const queue = await db.listOutreachQueue(env, 5);
   const replies = await db.repliesLast24h(env);
   const total = counts.reduce((sum, row) => sum + row.n, 0);
   const lines = ["NEXUS Ops — сводка", `Лидов всего: ${total}`];
   for (const row of counts) lines.push(`${row.status}: ${row.n}`);
   lines.push(`Ответов за 24 ч: ${replies}`, `Просроченных касаний: ${due.length}`);
+  if (queue.length > 0) {
+    lines.push("", "Очередь на касание:");
+    for (const lead of queue.slice(0, 3)) {
+      lines.push(`#${lead.id} ${lead.company} — ${lead.channel}`);
+    }
+    lines.push("Все: /queue");
+  }
   if (due.length > 0) {
     lines.push("", "Пора написать:");
     for (const lead of due.slice(0, 5)) lines.push(`#${lead.id} ${lead.company}`);
@@ -724,6 +809,9 @@ async function handleCommand(env: Env, chatId: number, text: string): Promise<vo
       return;
     case "/list":
       await listCommand(env, chatId, args);
+      return;
+    case "/queue":
+      await queueCommand(env, chatId);
       return;
     case "/lead":
       await leadCommand(env, chatId, args);
