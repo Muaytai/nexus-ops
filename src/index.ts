@@ -62,7 +62,7 @@ code{background:rgba(255,255,255,.07);padding:2px 6px;border-radius:6px;color:#c
 <div class="cards">
 <a class="card" href="https://t.me/nexsus_sitebot"><b>Telegram-бот →</b><span>@nexsus_sitebot · команды, лиды, черновики</span></a>
 <a class="card" href="/health"><b>Health check →</b><span>JSON-статус Worker и время сервера</span></a>
-<a class="card" href="https://nexus-site-4m1.pages.dev"><b>Рекламный сайт →</b><span>nexus-site-4m1.pages.dev</span></a>
+<a class="card" href="https://nexus-digital-div.pages.dev"><b>Рекламный сайт →</b><span>nexus-digital-div.pages.dev</span></a>
 </div>
 <div class="foot">API: <code>/api/leads</code> · <code>/api/stats</code> — только с <code>Authorization: Bearer &lt;ADMIN_TOKEN&gt;</code>.<br>Корень сайта — не дашборд. Если видишь эту страницу, Worker жив.</div>
 </main>
