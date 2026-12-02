@@ -108,6 +108,9 @@
 - [x] Сайт публикуется из GitHub Actions в проект `nexus-digital`: `wrangler pages deploy out --branch master`. Проверено: деплой `bc968a03` по коммиту `a5524a8`, затем `b0906c51` по `828a55e`.
 - [x] Старый проект `nexus-site` удалён: 178 деплоев снесены через API, оставшиеся 8 (production + preview-алиасы) не давали удалить — после очистки проект удалился целиком (`200`). Остался один Pages-проект `nexus-digital`.
 - [x] Workflow больше не синхронизирует секреты в удалённый проект — только в `nexus-digital`.
+- [x] Привязка репозитория проверена: `nexus-digital` ← `Muaytai/nexus-site`, ветка `master`. Один деплой на пуш, без дублей: `wrangler pages deploy` из Actions убран, публикует Git-интеграция. Команда сборки в Cloudflare сменена на `bash build.sh`, чтобы проверки SEO шли и там. Проверено: деплой `65c36747` по коммиту `3d1752e`, build/deploy success.
+- [x] Страница статуса Worker (`nexus-ops`) больше не ссылается на удалённый домен: `nexus-digital-div.pages.dev`. Задеплоено: `96afaffa-fe19-43c4-9131-ba3eeef2713f`.
+- [x] `nexus-ops` — это Worker, а не Pages-проект: привязка репозитория к нему не нужна, деплой идёт через `wrangler deploy`.
 - [x] Canonical, sitemap и robots на сайте переведены на `nexus-digital-div.pages.dev`; индексация включена.
 - [ ] Указать УНП в `SENDER_LEGAL`, если он есть: ст. 5 п. 4 требует наименование и учётный номер плательщика.
 - [ ] Купить домен (например, `nexus.by`) и привязать к Pages: `*.pages.dev` в Беларуси может быть заблокирован, свой домен это снимает.
