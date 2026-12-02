@@ -31,6 +31,43 @@ interface InlineKeyboard {
   inline_keyboard: InlineKeyboardButton[][];
 }
 
+interface ReplyKeyboard {
+  keyboard: Array<Array<{ text: string }>>;
+  resize_keyboard?: boolean;
+  is_persistent?: boolean;
+  input_field_placeholder?: string;
+}
+
+type ReplyMarkup = InlineKeyboard | ReplyKeyboard;
+
+const MENU = {
+  queue: "📋 Очередь",
+  leads: "👥 Лиды",
+  stats: "📊 Статистика",
+  digest: "📰 Сводка",
+  add: "➕ Добавить лид",
+  help: "❓ Помощь",
+  cancel: "❌ Отмена",
+} as const;
+
+const MAIN_MENU: ReplyKeyboard = {
+  keyboard: [
+    [{ text: MENU.queue }, { text: MENU.leads }],
+    [{ text: MENU.stats }, { text: MENU.digest }],
+    [{ text: MENU.add }, { text: MENU.help }],
+  ],
+  resize_keyboard: true,
+  is_persistent: true,
+  input_field_placeholder: "Выбери действие",
+};
+
+const CANCEL_MENU: ReplyKeyboard = {
+  keyboard: [[{ text: MENU.cancel }]],
+  resize_keyboard: true,
+  is_persistent: true,
+  input_field_placeholder: "Напиши ответ или нажми «Отмена»",
+};
+
 interface TgResponse {
   ok: boolean;
   result?: unknown;
@@ -60,7 +97,7 @@ export async function sendMessage(
   env: Env,
   chatId: number | string,
   body: string,
-  keyboard?: InlineKeyboard,
+  keyboard?: ReplyMarkup,
 ): Promise<TgResponse> {
   const payload: Record<string, unknown> = {
     chat_id: chatId,
@@ -76,6 +113,25 @@ async function answerCallback(env: Env, callbackId: string, body: string): Promi
     callback_query_id: callbackId,
     text: truncate(body, 200),
   });
+}
+
+export async function setupBotCommands(env: Env): Promise<TgResponse> {
+  const commands = [
+    { command: "start", description: "Главное меню" },
+    { command: "queue", description: "Кому писать дальше" },
+    { command: "list", description: "Последние лиды" },
+    { command: "lead", description: "Карточка лида" },
+    { command: "draft", description: "Черновик сообщения" },
+    { command: "sent", description: "Отметить отправленным" },
+    { command: "reply", description: "Записать ответ" },
+    { command: "stats", description: "Статистика" },
+    { command: "digest", description: "Сводка" },
+    { command: "add", description: "Добавить лид" },
+    { command: "help", description: "Помощь" },
+  ];
+  const result = await tgCall(env, "setMyCommands", { commands });
+  await tgCall(env, "setChatMenuButton", { menu_button: { type: "commands" } });
+  return result;
 }
 
 function isOwner(env: Env, chatId: number | string): boolean {
@@ -147,30 +203,48 @@ function usage(): string {
   return [
     "NEXUS Ops — движок продаж.",
     "",
-    "Добавить лид:",
-    "/add Компания | сайт | источник | имя | контакт",
-    "Пример: /add АвтоПлюс | autoplus.by | 2gis | Иван | vk.com/autoplus",
+    "Кнопки внизу — основной сценарий:",
+    `${MENU.queue} — кому писать дальше`,
+    `${MENU.leads} — последние лиды`,
+    `${MENU.stats} — статусы`,
+    `${MENU.digest} — сводка`,
+    `${MENU.add} — добавить лид по шагам`,
+    `${MENU.help} — эта подсказка`,
     "",
-    "Работа с лидом:",
-    "/list [статус] — последние лиды",
-    "/queue — очередь на касание",
-    "/lead [12] — карточка (без ID — последний)",
-    "/audit [12] — проверить сайт (без ID — последний)",
-    "/draft [12] — черновик (без ID — ближайший с проблемами)",
-    "/approve 12 — одобрить",
-    "/sent 12 — отметить отправленным",
-    "/reply 12 текст — записать ответ",
-    "/contact 12 [канал] контакт — обновить канал/контакт",
-    "/note 12 текст — обновить заметку",
+    "Быстрый цикл:",
+    `1. ${MENU.queue}`,
+    "2. Нажми на лид — откроется готовый черновик",
+    "3. Скопируй текст и отправь вручную",
+    "4. Нажми «✅ Отправил»",
     "",
-    "Служебное:",
-    "/stop [канал] контакт — в стоп-лист",
-    "/stats — статусы",
-    "/digest — сводка",
+    "Команды для точности:",
+    "/list · /lead 12 · /audit 12 · /draft 12 · /sent 12",
+    "/reply 12 текст · /queue · /stats · /digest",
+    "/stop канал контакт",
   ].join("\n");
 }
 
+async function startCommand(env: Env, chatId: number): Promise<void> {
+  const queue = await db.listOutreachQueue(env, 50);
+  const counts = await db.statusCounts(env);
+  const total = counts.reduce((sum, row) => sum + row.n, 0);
+  const lines = [
+    "Привет! Я NEXUS Ops.",
+    `В базе ${total} лидов, в очереди на касание ${queue.length}.`,
+  ];
+  if (queue.length > 0) {
+    lines.push("", `Нажми «${MENU.queue}» — покажу, кому писать дальше.`);
+  } else {
+    lines.push("", `Нажми «${MENU.add}», чтобы добавить первый лид.`);
+  }
+  await sendMessage(env, chatId, lines.join("\n"), MAIN_MENU);
+}
+
 async function addLeadCommand(env: Env, chatId: number, args: string): Promise<void> {
+  if (!args.trim()) {
+    await addLeadStart(env, chatId);
+    return;
+  }
   const parts = args.split("|").map((part) => part.trim());
   if (parts.length < 3 || !parts[0]) {
     await sendMessage(env, chatId, "Формат: /add Компания | сайт | источник | имя | контакт");
@@ -200,39 +274,166 @@ async function addLeadCommand(env: Env, chatId: number, args: string): Promise<v
   await sendMessage(env, chatId, `Добавлен #${id}: ${company} (${channel})\nДальше: /audit ${id}`);
 }
 
+const ADD_COMPANY = "add_company";
+const ADD_SITE = "add_site";
+const ADD_CONTACT = "add_contact";
+
+function sessionData(session: db.BotSession): Record<string, string> {
+  try {
+    const parsed = JSON.parse(session.payload) as Record<string, unknown>;
+    return Object.fromEntries(
+      Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+    );
+  } catch {
+    return {};
+  }
+}
+
+async function addLeadStart(env: Env, chatId: number): Promise<void> {
+  await db.setBotSession(env, chatId, ADD_COMPANY, {});
+  await sendMessage(
+    env,
+    chatId,
+    "Шаг 1 из 3. Как называется компания?\nНапример: АвтоПлюс",
+    CANCEL_MENU,
+  );
+}
+
+async function handleAddWizard(env: Env, chatId: number, session: db.BotSession, text: string): Promise<void> {
+  if (text === MENU.cancel) {
+    await db.clearBotSession(env, chatId);
+    await sendMessage(env, chatId, "Отменено.", MAIN_MENU);
+    return;
+  }
+
+  const data = sessionData(session);
+
+  if (session.step === ADD_COMPANY) {
+    if (text.length < 2) {
+      await sendMessage(env, chatId, "Слишком коротко. Напиши название компании.");
+      return;
+    }
+    await db.setBotSession(env, chatId, ADD_SITE, { company: text });
+    await sendMessage(
+      env,
+      chatId,
+      "Шаг 2 из 3. Сайт компании?\nНапиши адрес или «нет».",
+      CANCEL_MENU,
+    );
+    return;
+  }
+
+  if (session.step === ADD_SITE) {
+    const noSite = /^(нет|нет сайта|без сайта|-|—)$/i.test(text);
+    const site = noSite ? null : normalizeUrl(text);
+    if (!noSite && !site) {
+      await sendMessage(env, chatId, "Не похоже на адрес. Напиши домен, например autoplus.by, или «нет».");
+      return;
+    }
+    await db.setBotSession(env, chatId, ADD_CONTACT, { ...data, site: site || "" });
+    await sendMessage(
+      env,
+      chatId,
+      "Шаг 3 из 3. Контакт для связи?\nEmail, телефон, VK или Telegram. Например: +375291234567",
+      CANCEL_MENU,
+    );
+    return;
+  }
+
+  if (session.step === ADD_CONTACT) {
+    if (/^(нет|-|—)$/i.test(text)) {
+      await sendMessage(env, chatId, "Без контакта лид бесполезен. Напиши email, телефон или ссылку.");
+      return;
+    }
+    const { channel, handle } = detectChannel(text);
+    if (!handle) {
+      await sendMessage(env, chatId, "Не понял контакт. Напиши email, телефон или ссылку.");
+      return;
+    }
+    const company = data.company?.trim();
+    if (!company) {
+      await db.clearBotSession(env, chatId);
+      await sendMessage(env, chatId, "Сессия сброшена. Начни заново.", MAIN_MENU);
+      return;
+    }
+    const site = data.site || null;
+    const dup = await db.findDuplicateLead(env, site, channel, handle);
+    await db.clearBotSession(env, chatId);
+    if (dup) {
+      await sendMessage(
+        env,
+        chatId,
+        `Похожий лид уже есть: #${dup.id} ${dup.company} (${dup.status}).`,
+        {
+          inline_keyboard: [[{ text: "ℹ️ Открыть карточку", callback_data: `lead:${dup.id}` }]],
+        },
+      );
+      return;
+    }
+    const id = await db.createLead(env, {
+      company,
+      site,
+      source: "telegram",
+      channel,
+      handle,
+    });
+    await db.logEvent(env, id, "lead_created", { source: "telegram", channel, via: "wizard" });
+    await sendMessage(env, chatId, `Добавлен #${id}: ${company} (${channel})\nПроверяю сайт…`, MAIN_MENU);
+    await auditCommand(env, chatId, String(id));
+    return;
+  }
+
+  await db.clearBotSession(env, chatId);
+  await sendMessage(env, chatId, "Сессия сброшена. Начни заново.", MAIN_MENU);
+}
+
 async function listCommand(env: Env, chatId: number, args: string): Promise<void> {
   const status = args.trim() || null;
-  const leads = await db.listLeads(env, status, 15);
+  const leads = await db.listLeads(env, status, 10);
   if (leads.length === 0) {
-    await sendMessage(env, chatId, "Пусто. Добавь лид командой /add.");
+    await sendMessage(env, chatId, "Пусто. Добавь лид кнопкой «➕ Добавить лид».", MAIN_MENU);
     return;
   }
   const lines = leads.map((lead) => {
     const site = lead.site ? ` — ${lead.site}` : "";
     return `#${lead.id} ${lead.company} — ${lead.status}${site}`;
   });
-  await sendMessage(env, chatId, lines.join("\n"));
+  const rows = leads.map((lead) => [
+    { text: `#${lead.id} ${truncate(lead.company, 26)}`, callback_data: `lead:${lead.id}` },
+  ]);
+  await sendMessage(env, chatId, lines.join("\n"), { inline_keyboard: rows });
 }
 
 async function queueCommand(env: Env, chatId: number): Promise<void> {
   const leads = await db.listOutreachQueue(env, 10);
   if (leads.length === 0) {
-    await sendMessage(env, chatId, "Очередь пуста. Добавь лиды через /add и запусти /audit.");
+    await sendMessage(
+      env,
+      chatId,
+      "Очередь пуста. Добавь лиды кнопкой «➕ Добавить лид».",
+      MAIN_MENU,
+    );
     return;
   }
-  const lines = ["Очередь на касание:"];
+  const rows: InlineKeyboardButton[][] = [];
   for (const lead of leads) {
     const message = await db.getLatestMessage(env, lead.id);
     const draftState =
-      message?.status === "draft" || message?.status === "approved"
-        ? "черновик готов"
-        : "нужен черновик";
-    lines.push(
-      `#${lead.id} ${lead.company} — ${lead.channel}${lead.handle ? `: ${lead.handle}` : ""} — ${draftState}`,
-    );
+      message?.status === "draft" || message?.status === "approved" ? "черновик" : "нужен текст";
+    rows.push([
+      {
+        text: `#${lead.id} ${truncate(lead.company, 22)} · ${draftState}`,
+        callback_data: `draft:${lead.id}`,
+      },
+      { text: "ℹ️", callback_data: `lead:${lead.id}` },
+    ]);
   }
-  lines.push("", "Открыть черновик: /draft ID");
-  await sendMessage(env, chatId, lines.join("\n"));
+  await sendMessage(
+    env,
+    chatId,
+    "Очередь на касание.\nНажми на лид — открою готовый черновик.",
+    { inline_keyboard: rows },
+  );
 }
 
 type LeadLookup =
@@ -288,7 +489,17 @@ async function leadCommand(env: Env, chatId: number, args: string): Promise<void
   if (lead.notes) lines.push("", `Заметки: ${lead.notes}`);
   if (problems.length > 0) lines.push("", "Проблемы:", formatProblems(problems));
   if (message) lines.push("", `Последнее сообщение: ${message.status}`);
-  await sendMessage(env, chatId, lines.join("\n"));
+  const rows: InlineKeyboardButton[][] = [];
+  if (lead.site) rows.push([{ text: "🌐 Открыть сайт", url: lead.site }]);
+  rows.push([
+    { text: "🔍 Проверить сайт", callback_data: `audit:${id}` },
+    { text: "📝 Черновик", callback_data: `draft:${id}` },
+  ]);
+  rows.push([
+    { text: "✅ Отправил", callback_data: `sent:${id}` },
+    { text: "🚫 В отказ", callback_data: `lost:${id}` },
+  ]);
+  await sendMessage(env, chatId, lines.join("\n"), { inline_keyboard: rows });
 }
 
 async function auditCommand(env: Env, chatId: number, args: string): Promise<void> {
@@ -729,6 +940,18 @@ async function handleCallback(
     return;
   }
 
+  if (action === "audit") {
+    await answerCallback(env, query.id, "Проверяю сайт…");
+    await auditCommand(env, chatId, String(id));
+    return;
+  }
+
+  if (action === "lead") {
+    await answerCallback(env, query.id, "");
+    await leadCommand(env, chatId, String(id));
+    return;
+  }
+
   if (action === "approve") {
     const res = await approveLeadById(env, id);
     if (!res.ok) {
@@ -794,6 +1017,37 @@ async function handleCallback(
   await answerCallback(env, query.id, "Неизвестное действие");
 }
 
+const MENU_LABELS = new Set<string>(Object.values(MENU));
+
+async function handleMenuAction(env: Env, chatId: number, text: string): Promise<boolean> {
+  if (!MENU_LABELS.has(text)) return false;
+  await db.clearBotSession(env, chatId);
+  switch (text) {
+    case MENU.queue:
+      await queueCommand(env, chatId);
+      return true;
+    case MENU.leads:
+      await listCommand(env, chatId, "");
+      return true;
+    case MENU.stats:
+      await statsCommand(env, chatId);
+      return true;
+    case MENU.digest:
+      await sendDigest(env);
+      return true;
+    case MENU.add:
+      await addLeadStart(env, chatId);
+      return true;
+    case MENU.cancel:
+      await sendMessage(env, chatId, "Отменено.", MAIN_MENU);
+      return true;
+    case MENU.help:
+    default:
+      await sendMessage(env, chatId, usage(), MAIN_MENU);
+      return true;
+  }
+}
+
 async function handleCommand(env: Env, chatId: number, text: string): Promise<void> {
   const [rawCommand, ...rest] = text.split(/\s+/);
   const command = rawCommand.replace(/@.*$/, "").toLowerCase();
@@ -801,8 +1055,11 @@ async function handleCommand(env: Env, chatId: number, text: string): Promise<vo
 
   switch (command) {
     case "/start":
+      await startCommand(env, chatId);
+      return;
     case "/help":
-      await sendMessage(env, chatId, usage());
+    case "/menu":
+      await sendMessage(env, chatId, usage(), MAIN_MENU);
       return;
     case "/add":
       await addLeadCommand(env, chatId, args);
@@ -847,7 +1104,7 @@ async function handleCommand(env: Env, chatId: number, text: string): Promise<vo
       await sendDigest(env);
       return;
     default:
-      await sendMessage(env, chatId, "Неизвестная команда. /help");
+      await sendMessage(env, chatId, "Не понял. Нажми кнопку внизу или /help.", MAIN_MENU);
   }
 }
 
@@ -872,5 +1129,15 @@ export async function handleUpdate(env: Env, update: TgUpdate): Promise<void> {
     return;
   }
 
-  await handleCommand(env, chatId, message.text.trim());
+  const text = message.text.trim();
+  if (await handleMenuAction(env, chatId, text)) return;
+
+  const session = await db.getBotSession(env, chatId);
+  if (session && !text.startsWith("/")) {
+    await handleAddWizard(env, chatId, session, text);
+    return;
+  }
+  if (session) await db.clearBotSession(env, chatId);
+
+  await handleCommand(env, chatId, text);
 }

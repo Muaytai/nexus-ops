@@ -8,6 +8,7 @@ import {
   sendDigest,
   sendFollowUpReminders,
   sendMessage,
+  setupBotCommands,
   type TgUpdate,
 } from "./telegram";
 
@@ -78,6 +79,12 @@ async function handleApi(
   if (!isAdmin(request, env)) return unauthorized();
 
   const method = request.method.toUpperCase();
+
+  if (segments.length === 3 && segments[1] === "telegram" && segments[2] === "setup") {
+    if (method !== "POST") return json({ ok: false, error: "method not allowed" }, 405);
+    const result = await setupBotCommands(env);
+    return json({ ok: result.ok, description: result.description });
+  }
 
   if (segments.length === 2 && segments[1] === "leads") {
     if (method === "GET") {

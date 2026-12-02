@@ -120,6 +120,41 @@ export async function findDuplicateLead(
   return null;
 }
 
+export interface BotSession {
+  chat_id: string;
+  step: string;
+  payload: string;
+  updated_at: string;
+}
+
+export async function getBotSession(env: Env, chatId: number | string): Promise<BotSession | null> {
+  return env.DB.prepare("SELECT * FROM bot_sessions WHERE chat_id = ?")
+    .bind(String(chatId))
+    .first<BotSession>();
+}
+
+export async function setBotSession(
+  env: Env,
+  chatId: number | string,
+  step: string,
+  payload: Record<string, unknown> = {},
+): Promise<void> {
+  await env.DB.prepare(
+    `INSERT INTO bot_sessions (chat_id, step, payload, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(chat_id) DO UPDATE SET
+       step = excluded.step,
+       payload = excluded.payload,
+       updated_at = excluded.updated_at`,
+  )
+    .bind(String(chatId), step, JSON.stringify(payload), nowIso())
+    .run();
+}
+
+export async function clearBotSession(env: Env, chatId: number | string): Promise<void> {
+  await env.DB.prepare("DELETE FROM bot_sessions WHERE chat_id = ?").bind(String(chatId)).run();
+}
+
 export async function getLead(env: Env, id: number): Promise<Lead | null> {
   return env.DB.prepare("SELECT * FROM leads WHERE id = ?").bind(id).first<Lead>();
 }
