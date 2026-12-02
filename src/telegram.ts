@@ -397,14 +397,24 @@ async function listCommand(env: Env, chatId: number, args: string): Promise<void
     await sendMessage(env, chatId, "Пусто. Добавь лид кнопкой «➕ Добавить лид».", MAIN_MENU);
     return;
   }
+  const counts = await db.statusCounts(env);
+  const total = counts.reduce((sum, row) => sum + row.n, 0);
+  const heading = status
+    ? `Лиды со статусом «${status}»: показаны ${leads.length}.`
+    : `Все лиды в базе: ${total}. Показаны ${leads.length} — по оценке.`;
   const lines = leads.map((lead) => {
     const site = lead.site ? ` — ${lead.site}` : "";
-    return `#${lead.id} ${lead.company} — ${lead.status}${site}`;
+    return `#${lead.id} ${lead.company} — ${lead.status} · ${lead.channel}${site}`;
   });
   const rows = leads.map((lead) => [
     { text: `#${lead.id} ${truncate(lead.company, 26)}`, callback_data: `lead:${lead.id}` },
   ]);
-  await sendMessage(env, chatId, lines.join("\n"), { inline_keyboard: rows });
+  await sendMessage(
+    env,
+    chatId,
+    `${heading}\n${lines.join("\n")}\n\nЭто справочник: тут и почта, и отказы, и недоступные.\nКому писать сейчас — кнопка «📋 Очередь».`,
+    { inline_keyboard: rows },
+  );
 }
 
 async function queueCommand(env: Env, chatId: number): Promise<void> {
@@ -439,7 +449,7 @@ async function queueCommand(env: Env, chatId: number): Promise<void> {
   await sendMessage(
     env,
     chatId,
-    `Очередь на касание: ${all.length}. Почта исключена — только мессенджеры.` +
+    `Очередь на касание: ${all.length}. Кому писать сейчас — только мессенджеры, почта исключена.` +
       `\nНажми на лид — открою готовый черновик.${tail}`,
     { inline_keyboard: rows },
   );
