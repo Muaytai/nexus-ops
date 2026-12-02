@@ -174,7 +174,8 @@ export async function getLatestDraftableLead(env: Env): Promise<Lead | null> {
        OR l.status = 'drafted'
        OR (l.status = 'contacted' AND l.next_action_at IS NOT NULL AND l.next_action_at <= ?)
      )
-     AND NOT EXISTS (
+       AND l.channel != 'email'
+       AND NOT EXISTS (
        SELECT 1 FROM messages m WHERE m.lead_id = l.id AND m.status = 'sent'
      )
      ORDER BY l.score DESC, l.id ASC
@@ -191,6 +192,7 @@ export async function listOutreachQueue(env: Env, limit = 10): Promise<Lead[]> {
        SELECT id FROM audits WHERE lead_id = l.id ORDER BY id DESC LIMIT 1
      )
      WHERE a.problems_json != '[]'
+       AND l.channel != 'email'
        AND (
          l.status IN ('new', 'audited', 'drafted')
          OR (l.status = 'contacted' AND l.next_action_at IS NOT NULL AND l.next_action_at <= ?)

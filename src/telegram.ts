@@ -408,8 +408,8 @@ async function listCommand(env: Env, chatId: number, args: string): Promise<void
 }
 
 async function queueCommand(env: Env, chatId: number): Promise<void> {
-  const leads = await db.listOutreachQueue(env, 10);
-  if (leads.length === 0) {
+  const all = await db.listOutreachQueue(env, 200);
+  if (all.length === 0) {
     await sendMessage(
       env,
       chatId,
@@ -418,6 +418,7 @@ async function queueCommand(env: Env, chatId: number): Promise<void> {
     );
     return;
   }
+  const leads = all.slice(0, 20);
   const rows: InlineKeyboardButton[][] = [];
   for (const lead of leads) {
     const message = await db.getLatestMessage(env, lead.id);
@@ -425,16 +426,21 @@ async function queueCommand(env: Env, chatId: number): Promise<void> {
       message?.status === "draft" || message?.status === "approved" ? "черновик" : "нужен текст";
     rows.push([
       {
-        text: `#${lead.id} ${truncate(lead.company, 22)} · ${draftState}`,
+        text: `#${lead.id} ${truncate(lead.company, 18)} · ${lead.channel} · ${draftState}`,
         callback_data: `draft:${lead.id}`,
       },
       { text: "ℹ️", callback_data: `lead:${lead.id}` },
     ]);
   }
+  const tail =
+    all.length > leads.length
+      ? `\nПоказаны первые ${leads.length} из ${all.length}. Остальные: «👥 Лиды».`
+      : "";
   await sendMessage(
     env,
     chatId,
-    "Очередь на касание.\nНажми на лид — открою готовый черновик.",
+    `Очередь на касание: ${all.length}. Почта исключена — только мессенджеры.` +
+      `\nНажми на лид — открою готовый черновик.${tail}`,
     { inline_keyboard: rows },
   );
 }
