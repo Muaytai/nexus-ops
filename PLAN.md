@@ -105,7 +105,9 @@
 
 - [x] Перенести `TELEGRAM_BOT_TOKEN` и `TELEGRAM_CHAT_ID` на проект `nexus-digital`: workflow `deploy-cloudflare.yml` теперь синхронизирует секреты в оба проекта. Форма проверена — `{"ok":true,"telegramSent":true}`.
 - [x] Причина мёртвого домена: `nexus-site-4m1.pages.dev` резолвится в `188.114.96.11` / `188.114.97.11` — диапазон блокировки Cloudflare Gateway, соединение сбрасывается. Рабочий домен резолвится в обычные адреса `172.66.x`.
-- [x] Сайт публикуется из GitHub Actions в проект `nexus-digital`: `wrangler pages deploy out --branch master`. Проверено: деплой `bc968a03` по коммиту `a5524a8`.
+- [x] Сайт публикуется из GitHub Actions в проект `nexus-digital`: `wrangler pages deploy out --branch master`. Проверено: деплой `bc968a03` по коммиту `a5524a8`, затем `b0906c51` по `828a55e`.
+- [x] Старый проект `nexus-site` удалён: 178 деплоев снесены через API, оставшиеся 8 (production + preview-алиасы) не давали удалить — после очистки проект удалился целиком (`200`). Остался один Pages-проект `nexus-digital`.
+- [x] Workflow больше не синхронизирует секреты в удалённый проект — только в `nexus-digital`.
 - [x] Canonical, sitemap и robots на сайте переведены на `nexus-digital-div.pages.dev`; индексация включена.
 - [ ] Указать УНП в `SENDER_LEGAL`, если он есть: ст. 5 п. 4 требует наименование и учётный номер плательщика.
 - [ ] Купить домен (например, `nexus.by`) и привязать к Pages: `*.pages.dev` в Беларуси может быть заблокирован, свой домен это снимает.
