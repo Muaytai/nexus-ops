@@ -392,7 +392,7 @@ async function handleAddWizard(env: Env, chatId: number, session: db.BotSession,
 
 async function listCommand(env: Env, chatId: number, args: string): Promise<void> {
   const status = args.trim() || null;
-  const leads = await db.listLeads(env, status, 10);
+  const leads = await db.listLeads(env, status, 20);
   if (leads.length === 0) {
     await sendMessage(env, chatId, "Пусто. Добавь лид кнопкой «➕ Добавить лид».", MAIN_MENU);
     return;
@@ -401,8 +401,7 @@ async function listCommand(env: Env, chatId: number, args: string): Promise<void
   const total = counts.reduce((sum, row) => sum + row.n, 0);
   const heading = status
     ? `Лиды со статусом «${status}»: показаны ${leads.length}.`
-    : `Все лиды в базе: ${total}. Показаны ${leads.length} — по оценке.`;
-  const lines = leads.map((lead) => {
+    : `Все лиды в базе: ${total}. Показаны ${leads.length} — по оценке.`;  const lines = leads.map((lead) => {
     const site = lead.site ? ` — ${lead.site}` : "";
     return `#${lead.id} ${lead.company} — ${lead.status} · ${lead.channel}${site}`;
   });
