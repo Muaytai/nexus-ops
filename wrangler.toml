@@ -15,7 +15,7 @@ crons = ["*/15 * * * *", "0 6 * * *"]
 NICHE = "auto-service"
 SENDER_NAME = "разработчик NEXUS"
 SITE_URL = "https://nexus-digital-div.pages.dev"
-SENDER_LEGAL = "Кухта Максим Константинович, разработка сайтов и Telegram-ботов"
+SENDER_LEGAL = "Максим, разработка сайтов и Telegram-ботов"
 SENDER_CONTACT = "Muay-tai2207@yandex.by"
 
 # Optional: Cloudflare Workers AI for draft generation.

@@ -111,7 +111,7 @@ export function publicSite(env: Env): string {
  */
 export function senderFooter(env: Env): string {
   const legal =
-    env.SENDER_LEGAL || "Кухта Максим Константинович, разработка сайтов и Telegram-ботов";
+    env.SENDER_LEGAL || "Максим, разработка сайтов и Telegram-ботов";
   const contact = (env.SENDER_CONTACT || "Muay-tai2207@yandex.by").trim();
   return ["—", legal, contact, "Если тема не интересна — ответьте «стоп», и я больше не напишу."]
     .filter((line) => line.length > 0)
