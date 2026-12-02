@@ -10,4 +10,10 @@ export interface Env {
   AI_MODEL?: string;
   NICHE?: string;
   SENDER_NAME?: string;
+  /** Public advertising site. Shown in drafts as proof of work. */
+  SITE_URL?: string;
+  /** Legal identification of the sender, required by Belarus advertising law. */
+  SENDER_LEGAL?: string;
+  /** Public contact shown in the signature. */
+  SENDER_CONTACT?: string;
 }

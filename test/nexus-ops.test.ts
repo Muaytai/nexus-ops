@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { auditSite, parseProblems } from "../src/audit";
 import type { Lead } from "../src/db";
-import { buildFirstMessage, buildFollowUp } from "../src/draft";
+import { buildFirstMessage, buildFollowUp, buildOffer } from "../src/draft";
 import type { Env } from "../src/env";
 import { normalizeUrl, safeEqual } from "../src/http";
 import { classifyReply, detectChannel, parseLeadId } from "../src/telegram";
@@ -68,6 +68,8 @@ describe("telegram helpers", () => {
     expect(classifyReply("Нет, спасибо, не интересно")).toBe("no");
     expect(classifyReply("Вернитесь через месяц")).toBe("later");
     expect(classifyReply("Интересно, сколько стоит?")).toBe("interested");
+    expect(classifyReply("Да, присылайте")).toBe("interested");
+    expect(classifyReply("Согласен, пришлите подробности")).toBe("interested");
     expect(classifyReply("Ок, подумаю")).toBe("unknown");
   });
 
@@ -112,10 +114,44 @@ describe("draft builders", () => {
     expect(msg).not.toContain("meta viewport");
   });
 
+  it("adds the public site and the legal signature to every draft", () => {
+    const msg = buildFirstMessage(makeLead(), [], {
+      ...dummyEnv,
+      SITE_URL: "https://example.by/",
+      SENDER_LEGAL: "ИП Тестов, УНП 123456789",
+      SENDER_CONTACT: "hi@example.by",
+    });
+    expect(msg).toContain("Примеры работ и условия: https://example.by");
+    expect(msg).toContain("ИП Тестов, УНП 123456789");
+    expect(msg).toContain("hi@example.by");
+    expect(msg).toContain("ответьте «стоп»");
+  });
+
+  it("asks for consent instead of advertising on the first e-mail", () => {
+    const msg = buildFirstMessage(makeLead({ channel: "email" }), [
+      { code: "no_online_booking", title: "t", evidence: "e", severity: 3 },
+    ], dummyEnv);
+    expect(msg).toContain("Прислать?");
+    expect(msg).not.toContain("1. Клиенту негде записаться онлайн");
+    expect(msg).not.toContain("поправить за неделю");
+    expect(msg).toContain("ответьте «стоп»");
+  });
+
+  it("builds the offer only as a follow-up to a consent request", () => {
+    const lead = makeLead({ channel: "email" });
+    const offer = buildOffer(lead, [
+      { code: "no_online_booking", title: "t", evidence: "e", severity: 3 },
+    ], dummyEnv);
+    expect(offer).toContain("Как обещал");
+    expect(offer).toContain("Клиенту негде записаться онлайн");
+    expect(offer).toContain("ответьте «стоп»");
+  });
+
   it("builds follow-up messages by touch count", () => {
     expect(buildFollowUp(2, makeLead(), dummyEnv)).toContain("Успели посмотреть");
     expect(buildFollowUp(3, makeLead(), dummyEnv)).toContain("короткий пример");
     expect(buildFollowUp(4, makeLead(), dummyEnv)).toContain("Закрываю вопрос");
+    expect(buildFollowUp(2, makeLead(), dummyEnv)).toContain("ответьте «стоп»");
   });
 });
 

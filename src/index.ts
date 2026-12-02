@@ -1,5 +1,7 @@
 import { runLeadAudit } from "./audit-service";
+import { parseProblems } from "./audit";
 import * as db from "./db";
+import { buildDraft } from "./draft";
 import { createLeadDraft } from "./draft-service";
 import type { Env } from "./env";
 import { bearerToken, json, normalizeUrl, nowIso, readJson, safeEqual, unauthorized } from "./http";
@@ -84,6 +86,31 @@ async function handleApi(
     if (method !== "POST") return json({ ok: false, error: "method not allowed" }, 405);
     const result = await setupBotCommands(env);
     return json({ ok: result.ok, description: result.description });
+  }
+
+  // Rebuild every pending first-touch draft with the current template.
+  // Used after changing the wording or the legal signature.
+  if (segments.length === 3 && segments[1] === "admin" && segments[2] === "redraft") {
+    if (method !== "POST") return json({ ok: false, error: "method not allowed" }, 405);
+    const drafts = await db.listPendingFirstDrafts(env);
+    let updated = 0;
+    let skipped = 0;
+    for (const row of drafts) {
+      const { message_id: messageId, body: currentBody, ...lead } = row;
+      const audit = await db.getLatestAudit(env, lead.id);
+      if (!audit) {
+        skipped += 1;
+        continue;
+      }
+      const draft = await buildDraft(env, lead as db.Lead, parseProblems(audit.problems_json));
+      if (draft.body.trim() === currentBody.trim()) {
+        skipped += 1;
+        continue;
+      }
+      await db.updateMessageBody(env, messageId, draft.body);
+      updated += 1;
+    }
+    return json({ ok: true, total: drafts.length, updated, skipped });
   }
 
   if (segments.length === 2 && segments[1] === "leads") {

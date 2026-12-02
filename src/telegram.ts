@@ -1,6 +1,7 @@
 import { type AuditProblem, parseProblems } from "./audit";
 import { runLeadAudit } from "./audit-service";
 import * as db from "./db";
+import { buildOffer } from "./draft";
 import { createLeadDraft } from "./draft-service";
 import type { Env } from "./env";
 import { addDaysIso, normalizeUrl, truncate } from "./http";
@@ -122,6 +123,7 @@ export async function setupBotCommands(env: Env): Promise<TgResponse> {
     { command: "list", description: "Последние лиды" },
     { command: "lead", description: "Карточка лида" },
     { command: "draft", description: "Черновик сообщения" },
+    { command: "offer", description: "Предложение после согласия" },
     { command: "sent", description: "Отметить отправленным" },
     { command: "reply", description: "Записать ответ" },
     { command: "stats", description: "Статистика" },
@@ -165,7 +167,7 @@ export function classifyReply(text: string): "stop" | "no" | "later" | "interest
   if (/(стоп|отпис|не пиши|не беспокой|убери|удали)/.test(value)) return "stop";
   if (/(не интерес|не нужно|не надо|нет,? спасибо|^нет[.!]?$)/.test(value)) return "no";
   if (/(позже|не сейчас|следующ|через месяц|через неделю|вернитесь)/.test(value)) return "later";
-  if (/(интерес|давайте|сколько|цена|стоимост|расскаж|подробн|созвон|можно|да,)/.test(value)) {
+  if (/(интерес|давайте|присыл|пришл|соглас|сколько|цена|стоимост|расскаж|подробн|созвон|можно|да,)/.test(value)) {
     return "interested";
   }
   return "unknown";
@@ -219,6 +221,7 @@ function usage(): string {
     "",
     "Команды для точности:",
     "/list · /lead 12 · /audit 12 · /draft 12 · /sent 12",
+    "/offer 12 — предложение после согласия (ст. 12 закона «О рекламе»)",
     "/reply 12 текст · /queue · /stats · /digest",
     "/stop канал контакт",
   ].join("\n");
@@ -494,6 +497,7 @@ async function leadCommand(env: Env, chatId: number, args: string): Promise<void
   rows.push([
     { text: "🔍 Проверить сайт", callback_data: `audit:${id}` },
     { text: "📝 Черновик", callback_data: `draft:${id}` },
+    { text: "📨 Оффер", callback_data: `offer:${id}` },
   ]);
   rows.push([
     { text: "✅ Отправил", callback_data: `sent:${id}` },
@@ -563,7 +567,8 @@ function contactUrl(channel: string, handle: string | null): string | null {
 }
 
 function emailSubject(lead: db.Lead): string {
-  return `Идея для сайта ${lead.company}`;
+  // Neutral subject: the first e-mail asks for permission, it is not an advert yet.
+  return `Вопрос по сайту ${lead.company}`;
 }
 
 async function sendDraftPreview(
@@ -587,12 +592,17 @@ async function sendDraftPreview(
   ]);
   const keyboard: InlineKeyboard = { inline_keyboard: keyboardRows };
 
+  const emailNote =
+    lead.channel === "email" && touch === 1
+      ? "\nЭто запрос согласия по ст. 12 закона «О рекламе». Полное предложение — только после ответа «присылайте».\n"
+      : "";
+
   await sendMessage(
     env,
     chatId,
     `#${id} ${lead.company}\nКанал: ${lead.channel}${lead.handle ? ` · ${lead.handle}` : ""}\n${
       lead.channel === "email" ? `Тема: ${emailSubject(lead)}\n` : ""
-    }Касание ${touch} · ${note}\n\n${body}`,
+    }Касание ${touch} · ${note}${emailNote}\n${body}`,
     keyboard,
   );
 }
@@ -635,6 +645,42 @@ async function sendDraftForLead(env: Env, chatId: number, lead: db.Lead): Promis
   }
 
   await sendDraftPreview(env, chatId, lead, result.body, result.touch, result.source);
+}
+
+async function offerCommand(env: Env, chatId: number, args: string): Promise<void> {
+  const id = parseLeadId(args);
+  if (id === null) {
+    await sendMessage(env, chatId, "Укажи ID: /offer 4. Это предложение после согласия клиента.");
+    return;
+  }
+  const lead = await db.getLead(env, id);
+  if (!lead) {
+    await sendMessage(env, chatId, `Лид #${id} не найден. /list`);
+    return;
+  }
+  if (lead.status === "suppressed" || lead.status === "lost") {
+    await sendMessage(env, chatId, `#${id} в статусе «${lead.status}». Предложение не готовлю.`);
+    return;
+  }
+  const audit = await db.getLatestAudit(env, id);
+  if (!audit) {
+    await sendMessage(env, chatId, `Сначала аудит: /audit ${id}`);
+    return;
+  }
+  // One pending draft per lead: retire the previous one before adding the offer.
+  const pending = await db.getLatestDraft(env, id);
+  if (pending) await db.markDraftSkipped(env, pending.id);
+
+  const body = buildOffer(lead, parseProblems(audit.problems_json), env);
+  await db.addMessage(env, id, "offer", body);
+  await sendDraftPreview(
+    env,
+    chatId,
+    lead,
+    body,
+    lead.touch_count + 1,
+    "предложение после согласия",
+  );
 }
 
 async function draftCommand(env: Env, chatId: number, args: string): Promise<void> {
@@ -1000,6 +1046,17 @@ async function handleCallback(
     return;
   }
 
+  if (action === "offer") {
+    const lead = await db.getLead(env, id);
+    if (!lead) {
+      await answerCallback(env, query.id, "Лид не найден");
+      return;
+    }
+    await answerCallback(env, query.id, "Готовлю предложение…");
+    await offerCommand(env, chatId, String(id));
+    return;
+  }
+
   if (action === "snooze") {
     await db.setNextAction(env, id, addDaysIso(3));
     await answerCallback(env, query.id, "Отложено на 3 дня");
@@ -1078,6 +1135,9 @@ async function handleCommand(env: Env, chatId: number, text: string): Promise<vo
       return;
     case "/draft":
       await draftCommand(env, chatId, args);
+      return;
+    case "/offer":
+      await offerCommand(env, chatId, args);
       return;
     case "/approve":
       await approveCommand(env, chatId, args);

@@ -367,6 +367,27 @@ export async function getLatestMessage(env: Env, leadId: number): Promise<Messag
     .first<MessageRecord>();
 }
 
+export type PendingFirstDraft = Lead & { message_id: number; body: string };
+
+/** Leads whose first-touch draft is still waiting to be sent. */
+export async function listPendingFirstDrafts(env: Env): Promise<PendingFirstDraft[]> {
+  const rows = await env.DB.prepare(
+    `SELECT m.id AS message_id, m.body AS body, l.*
+     FROM messages m
+     JOIN leads l ON l.id = m.lead_id
+     WHERE m.status = 'draft'
+       AND m.kind = 'first'
+     ORDER BY l.id ASC`,
+  ).all<PendingFirstDraft>();
+  return rows.results ?? [];
+}
+
+export async function updateMessageBody(env: Env, messageId: number, body: string): Promise<void> {
+  await env.DB.prepare("UPDATE messages SET body = ? WHERE id = ? AND status = 'draft'")
+    .bind(body, messageId)
+    .run();
+}
+
 export async function markDraftApproved(env: Env, messageId: number): Promise<void> {
   await env.DB.prepare("UPDATE messages SET status = 'approved' WHERE id = ?").bind(messageId).run();
 }

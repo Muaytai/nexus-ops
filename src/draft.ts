@@ -99,10 +99,63 @@ export function nicheInfo(niche?: string): { name: string; label: string; benefi
   };
 }
 
-export function buildFirstMessage(
+/** Public advertising site, used as proof of work inside drafts. */
+export function publicSite(env: Env): string {
+  return (env.SITE_URL || "").trim().replace(/\/+$/, "");
+}
+
+/**
+ * Signature required by the Belarus advertising law:
+ * the sender must be identifiable and the recipient must be able to opt out.
+ * See docs/legal-email-by.md.
+ */
+export function senderFooter(env: Env): string {
+  const legal =
+    env.SENDER_LEGAL || "Кухта Максим Константинович, разработка сайтов и Telegram-ботов";
+  const contact = (env.SENDER_CONTACT || "Muay-tai2207@yandex.by").trim();
+  return ["—", legal, contact, "Если тема не интересна — ответьте «стоп», и я больше не напишу."]
+    .filter((line) => line.length > 0)
+    .join("\n");
+}
+
+/**
+ * First contact by email must be a request for consent, not an advertising
+ * message: Belarus law (art. 12) forbids advertising via e-mail without the
+ * recipient's prior written consent. The offer itself goes out only after
+ * a positive reply.
+ */
+export function buildEmailConsentRequest(lead: Lead, env: Env): string {
+  const info = nicheInfo(lead.niche || env.NICHE);
+  const sender = env.SENDER_NAME || "разработчик NEXUS";
+  const greeting = lead.owner_name ? `Здравствуйте, ${lead.owner_name}!` : "Здравствуйте!";
+  const subject = lead.site ? `ваш сайт ${lead.site}` : `сайт «${lead.company}»`;
+
+  return [
+    greeting,
+    "",
+    `Меня зовут Максим, я ${sender}: делаю сайты и Telegram-ботов для ${info.label} в Беларуси.`,
+    "",
+    `Посмотрел ${subject} — вижу моменты, из-за которых часть клиентов не доходит до заявки.`,
+    "Могу коротко написать, что именно, и как это исправить. Без звонков и обязательств.",
+  ]
+    .concat(publicSite(env) ? ["", `Мои работы: ${publicSite(env)}`] : [])
+    .concat(["", "Прислать?", "", senderFooter(env)])
+    .join("\n");
+}
+
+/**
+ * The actual offer. Sent only after the recipient agreed to receive it
+ * (Belarus advertising law, art. 12).
+ */
+export function buildOffer(lead: Lead, problems: AuditProblem[], env: Env): string {
+  return buildDetailedMessage(lead, problems, env, true);
+}
+
+function buildDetailedMessage(
   lead: Lead,
   problems: AuditProblem[],
   env: Env,
+  withPitch: boolean,
 ): string {
   const info = nicheInfo(lead.niche || env.NICHE);
   const sender = env.SENDER_NAME || "разработчик NEXUS";
@@ -110,7 +163,11 @@ export function buildFirstMessage(
   const greeting = lead.owner_name ? `Здравствуйте, ${lead.owner_name}!` : "Здравствуйте!";
 
   const lines: string[] = [greeting, ""];
-  lines.push(`Я ${sender}, делаю сайты и Telegram-ботов для ${info.label} в Беларуси.`);
+  if (withPitch) {
+    lines.push(`Как обещал, коротко по ${lead.site || `«${lead.company}»`}.`);
+  } else {
+    lines.push(`Я ${sender}, делаю сайты и Telegram-ботов для ${info.label} в Беларуси.`);
+  }
 
   if (lead.site) {
     lines.push("", `Посмотрел ${lead.site} — заметил:`);
@@ -138,31 +195,56 @@ export function buildFirstMessage(
       : "Это можно поправить за неделю. Плюс могу добавить онлайн-запись и заявки в Telegram без звонка.",
   );
 
+  const site = publicSite(env);
+  if (site) {
+    lines.push("", `Примеры работ и условия: ${site}`);
+  }
+
+  lines.push("", senderFooter(env));
+
   return lines.join("\n");
+}
+
+export function buildFirstMessage(
+  lead: Lead,
+  problems: AuditProblem[],
+  env: Env,
+): string {
+  if (lead.channel === "email") {
+    return buildEmailConsentRequest(lead, env);
+  }
+  return buildDetailedMessage(lead, problems, env, false);
 }
 
 export function buildFollowUp(touch: number, lead: Lead, env: Env): string {
   const info = nicheInfo(lead.niche || env.NICHE);
+  const lines: string[] = [];
   if (touch === 2) {
-    return [
+    lines.push(
       `Здравствуйте! Успели посмотреть сообщение по «${lead.company}»?`,
       "",
       "Если тема неактуальна — просто скажите, больше не буду писать.",
-    ].join("\n");
-  }
-  if (touch === 3) {
-    return [
+    );
+  } else if (touch === 3) {
+    lines.push(
       `Здравствуйте! Возвращаюсь к «${lead.company}».`,
       "",
       `Могу показать короткий пример, как выглядит ${info.benefit} у похожего бизнеса.`,
       "Прислать?",
-    ].join("\n");
+    );
+  } else {
+    lines.push(
+      `Здравствуйте! Закрываю вопрос по «${lead.company}» — не буду больше отвлекать.`,
+      "",
+      "Если понадобится сайт или бот, напишите: я на связи.",
+    );
   }
-  return [
-    `Здравствуйте! Закрываю вопрос по «${lead.company}» — не буду больше отвлекать.`,
-    "",
-    "Если понадобится сайт или бот, напишите: я на связи.",
-  ].join("\n");
+  const site = publicSite(env);
+  if (site) {
+    lines.push("", `Примеры работ и условия: ${site}`);
+  }
+  lines.push("", senderFooter(env));
+  return lines.join("\n");
 }
 
 interface AiEnv {
@@ -175,7 +257,7 @@ export async function buildDraft(
   problems: AuditProblem[],
 ): Promise<{ body: string; source: "template" | "ai" }> {
   const template = buildFirstMessage(lead, problems, env);
-  if (env.AI_ENABLED !== "true" || !env.AI) {
+  if (env.AI_ENABLED !== "true" || !env.AI || lead.channel === "email") {
     return { body: template, source: "template" };
   }
 
@@ -219,7 +301,8 @@ export async function buildDraft(
         : "";
     const cleaned = raw.replace(/^["'`\s]+|["'`\s]+$/g, "").trim();
     if (cleaned.length >= 80) {
-      return { body: truncate(cleaned, 1_200), source: "ai" };
+      // Keep the legal signature intact: shorten the model text, not the footer.
+      return { body: `${truncate(cleaned, 900)}\n\n${senderFooter(env)}`, source: "ai" };
     }
   } catch {
     // Fall back to the deterministic template.
