@@ -151,7 +151,7 @@
 - [x] Проверка вебхука: без заголовка — 403, с неверным токеном — 403, с верным — `{"ok":true,"telegramSent":true}`.
 - [x] Документация `CLOUDFLARE_DEPLOY.md` переведена на новый домен.
 - [ ] **В Яндекс Формах** (делает владелец): интеграция → URL `https://nexus-digital-div.pages.dev/api/yandex-forms-telegram`, заголовок `X-NEXUS-Webhook-Token`, редирект после отправки → `https://nexus-digital-div.pages.dev/request-sent/`.
-- [ ] После правки: отправить тестовую заявку и убедиться, что она пришла в Telegram.
+- [x] Владелец обновил интеграцию и редирект. Проверено логом Cloudflare: `POST /api/yandex-forms-telegram — Ok` в 15:08:52, заявки приходят в Telegram.
 
 Коммит: `f8146ab`. Деплой: `624bbd27` (Git) → `f1255cde` (с секретом).
 - [x] Canonical, sitemap и robots на сайте переведены на `nexus-digital-div.pages.dev`; индексация включена.
