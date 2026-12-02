@@ -509,6 +509,9 @@ async function leadCommand(env: Env, chatId: number, args: string): Promise<void
     { text: "✅ Отправил", callback_data: `sent:${id}` },
     { text: "🚫 В отказ", callback_data: `lost:${id}` },
   ]);
+  if (lead.status === "unreachable") {
+    rows.push([{ text: "↩️ Вернуть в очередь", callback_data: `requeue:${id}` }]);
+  }
   await sendMessage(env, chatId, lines.join("\n"), { inline_keyboard: rows });
 }
 
@@ -631,6 +634,14 @@ async function sendDraftForLead(env: Env, chatId: number, lead: db.Lead): Promis
   const result = await createLeadDraft(env, lead);
   if (!result.ok) {
     if (result.reason === "inactive_status") {
+      if (result.status === "unreachable") {
+        await sendMessage(
+          env,
+          chatId,
+          `#${id} помечен как недоступный — контакта в мессенджере нет.\nВернуть в очередь: /lead ${id} → «↩️ Вернуть в очередь».`,
+        );
+        return;
+      }
       await sendMessage(env, chatId, `#${id} в статусе «${result.status}». Новые сообщения не готовлю.`);
       return;
     }
@@ -1048,7 +1059,22 @@ async function handleCallback(
   if (action === "skip") {
     const draft = await db.getLatestDraft(env, id);
     if (draft) await db.markDraftSkipped(env, draft.id);
-    await answerCallback(env, query.id, "Пропущено");
+    await db.setLeadStatus(env, id, "unreachable");
+    await db.setNextAction(env, id, null);
+    await db.logEvent(env, id, "lead_skipped_unreachable", { via: "button" });
+    await answerCallback(env, query.id, "Убрано из очереди");
+    await sendMessage(
+      env,
+      chatId,
+      `#${id} убран из очереди: контакта в мессенджере нет.\nВернуть — кнопка «↩️ Вернуть» в карточке: /lead ${id}`,
+    );
+    return;
+  }
+
+  if (action === "requeue") {
+    await db.setLeadStatus(env, id, "drafted");
+    await db.logEvent(env, id, "lead_requeued", { via: "button" });
+    await answerCallback(env, query.id, "Возвращён в очередь");
     return;
   }
 

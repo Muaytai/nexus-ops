@@ -18,7 +18,7 @@ export type DraftCreationResult =
 
 /** Create a first-touch or follow-up draft for a lead, enforcing stop-list and audit checks. */
 export async function createLeadDraft(env: Env, lead: db.Lead): Promise<DraftCreationResult> {
-  if (lead.status === "suppressed" || lead.status === "lost") {
+  if (lead.status === "suppressed" || lead.status === "lost" || lead.status === "unreachable") {
     return { ok: false, reason: "inactive_status", status: lead.status };
   }
 

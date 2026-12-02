@@ -11,6 +11,7 @@ export type LeadStatus =
   | "contacted"
   | "replied"
   | "qualified"
+  | "unreachable"
   | "lost"
   | "suppressed";
 
